@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Atlas Terminal 3.0 — Macro &amp; Fundamental Desk</title>
+  <link rel="stylesheet" href="/static/terminal.css">
+  <script defer src="/static/extensions.js"></script>
+  <script defer src="/static/terminal.js"></script>
+  <script async id="chartjs-script" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a href="/" class="brand-home" title="Atlas Landing">
+        <span class="logo">◉</span>
+        <span class="brand-name">ATLAS <span class="muted">TERMINAL</span></span>
+        <span class="brand-badge">3.0</span>
+      </a>
+      <nav class="suite-nav" aria-label="Atlas Suite">
+        <a href="/trade" class="suite-link">Trade (Jupiter)</a>
+        <a href="/terminal" class="suite-link is-active">Terminal</a>
+        <a href="/pulse" class="suite-link">Pulse</a>
+      </nav>
+    </div>
+    <div class="header-meta">
+      <div id="marketstate" class="tag status-pill closed">Status wird geladen</div>
+      <div id="clock" class="muted">Europe/Berlin</div>
+      <div class="header-actions">
+        <button id="refresh-btn" type="button" title="Alle Daten neu abrufen">AKTUALISIEREN</button>
+        <button id="help-btn" type="button" title="Befehlsreferenz &amp; Tastenkürzel">HILFE</button>
+      </div>
+    </div>
+  </header>
+
+  <form id="commandform">
+    <label for="command">BEFEHL &gt;</label>
+    <input id="command" list="command-list" autocomplete="off" spellcheck="false" placeholder="AAPL / BTC-USD / GC=F / SAP.DE FA / ECO / ADD NFLX / REFRESH / HELP">
+    <datalist id="command-list"></datalist>
+    <button type="submit">AUSFÜHREN ↵</button>
+  </form>
+
+  <div id="message" role="status"></div>
+  <nav id="tabs" aria-label="Funktionstasten"></nav>
+  <button id="alert-banner" hidden></button>
+  <div id="progress" role="status" aria-live="polite"></div>
+
+  <main id="main">
+    <section class="panel">Lade Atlas Terminal …</section>
+  </main>
+
+  <footer>Keine Anlageberatung. Daten verzögert und ohne Gewähr. Nur für den privaten Gebrauch.</footer>
+
+  <dialog id="help">
+    <h2>BEFEHLSREFERENZ &amp; KÜRZEL</h2>
+    <div class="help-grid">
+      <p><code>AAPL</code> — QUOTE für Apple öffnen</p>
+      <p><code>SAP.DE FA</code> — Fundamentaldaten öffnen (<code>FA</code> / <code>NEWS</code> / <code>QUOTE</code>)</p>
+      <p><code>MKTS / QUOTE / FA / RISK / NEWS / ECO</code> — Kernansichten wechseln</p>
+      <p><code>PORT / SCAN / ALERT / CAL</code> — Depot, Screener, Kursalarme, Kalender</p>
+      <p><code>ADD NFLX</code> — Ticker prüfen, hinzufügen und abrufen</p>
+      <p><code>REMOVE &lt;TICKER&gt;</code> — Ticker aus dem Universum entfernen (mit Bestätigung)</p>
+      <p><code>REFRESH</code> — Alle Datenquellen manuell neu abrufen</p>
+      <p><code>HELP</code> — diese Befehlsübersicht öffnen</p>
+      <p><code>/</code> — Eingabezeile fokussieren · <code>↑</code> / <code>↓</code> — Befehlsverlauf</p>
+      <p><code>F1–F10</code> — Ansichten wechseln · <code>Escape</code> — Hilfe schließen</p>
+    </div>
+    <button id="closehelp" type="button">SCHLIESSEN</button>
+  </dialog>
+</body>
+</html>

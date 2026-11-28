@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#050608">
+  <title>Atlas Pro — Trading &amp; Jupiter Solana Execution</title>
+  <link rel="stylesheet" href="/static/trade.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/lightweight-charts@5/dist/lightweight-charts.standalone.production.js"></script>
+  <script defer src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
+  <script defer src="/static/trade.js"></script>
+</head>
+<body>
+  <div class="app-root">
+    <!-- Top Header matching Velo Terminal aesthetic -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button type="button" id="drawer-btn" class="icon-btn" title="Navigation Drawer" aria-label="Menu">≡</button>
+        <nav class="page-tabs" aria-label="Workspace Switcher">
+          <a href="/trade" class="page-pill is-active">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/></svg>
+            <span>Trade</span>
+          </a>
+          <a href="/terminal" class="page-pill">Terminal</a>
+          <a href="/pulse" class="page-pill">Pulse</a>
+          <a href="/docs" class="page-pill" target="_blank" rel="noopener">API</a>
+        </nav>
+
+        <div class="header-telemetry" id="header-telemetry">
+          <span class="tele-item"><small>Price</small><strong id="hdr-price">—</strong></span>
+          <span class="tele-item"><small>24h</small><strong id="hdr-chg">—</strong></span>
+          <span class="tele-item"><small>24h Vol</small><strong id="hdr-vol">—</strong></span>
+          <span class="tele-item" id="hdr-oi-wrap"><small>Open Int.</small><strong id="hdr-oi">—</strong></span>
+          <span class="tele-item" id="hdr-fr-wrap"><small>8h Fund</small><strong id="hdr-fr">—</strong></span>
+          <span class="tele-item" id="hdr-basis-wrap" hidden><small>vs TradFi</small><strong id="hdr-basis">—</strong></span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button type="button" id="mode-switch-btn" class="mode-badge is-paper" title="Switch Paper / Live Solana Trading">
+          <span class="dot"></span>
+          <span id="mode-badge-text">PAPER $10K</span>
+        </button>
+        <button type="button" id="wallet-btn" class="wallet-btn">
+          <span id="wallet-btn-label">Connect Wallet</span>
+        </button>
+        <a href="/" class="velo-brand" title="Atlas Landing">
+          <span class="velo-v">atlas</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Chart Control Toolbar -->
+    <div class="chart-toolbar">
+      <div class="toolbar-left">
+        <button type="button" id="symbol-btn" class="tool-symbol-btn" title="Switch Asset (/)">
+          <span class="search-glyph">⌕</span>
+          <span id="active-sym-label">SOLUSDT</span>
+        </button>
+        <button type="button" id="compare-btn" class="tool-btn" title="Compare Overlay">+</button>
+
+        <div class="tf-group" id="tf-group" role="group" aria-label="Timeframe">
+          <button type="button" class="tf-btn" data-iv="1m">1m</button>
+          <button type="button" class="tf-btn" data-iv="5m">5m</button>
+          <button type="button" class="tf-btn is-active" data-iv="15m">15m</button>
+          <button type="button" class="tf-btn" data-iv="1h">1h</button>
+          <button type="button" class="tf-btn" data-iv="4h">4h</button>
+          <button type="button" class="tf-btn" data-iv="1d">1d</button>
+        </div>
+
+        <div class="popover-anchor">
+          <button type="button" id="indicators-btn" class="tool-btn">
+            <span class="fx-glyph">fx</span>
+            <span>Indicators</span>
+          </button>
+          <div id="indicators-popover" class="popover-menu" hidden>
+            <div class="popover-title">Microstructure &amp; Overlays</div>
+            <label class="check-row"><input type="checkbox" data-ind="spotCvd" checked> Spot Volume CVD (Candles)</label>
+            <label class="check-row"><input type="checkbox" data-ind="perpCvd" checked> Perp Volume CVD (Line)</label>
+            <label class="check-row"><input type="checkbox" data-ind="oi" checked> Open Interest (Candles)</label>
+            <label class="check-row"><input type="checkbox" data-ind="funding" checked> OI-Weighted Funding Rate</label>
+            <label class="check-row"><input type="checkbox" data-ind="premium" checked> Aggregated Premium / Basis</label>
+            <label class="check-row"><input type="checkbox" data-ind="ma"> Moving Averages (MA50 / MA200)</label>
+            <label class="check-row"><input type="checkbox" data-ind="mono" checked> Velo Monochrome Candles</label>
+          </div>
+        </div>
+
+        <button type="button" id="heatmap-btn" class="tool-btn">Toggle Heatmap</button>
+        <input type="range" id="heatmap-opacity" class="opacity-slider" min="20" max="100" value="88" title="Heatmap Opacity">
+
+        <button type="button" id="alert-modal-btn" class="tool-btn">Alerts</button>
+        <button type="button" id="settings-modal-btn" class="tool-btn">Settings</button>
+      </div>
+
+      <div class="toolbar-right">
+        <button type="button" id="refresh-chart-btn" class="tool-btn" title="Reload live data">↻</button>
+        <button type="button" id="dock-toggle-btn" class="tool-btn is-active" title="Toggle Jupiter Execution Dock">Jupiter Dock</button>
+      </div>
+    </div>
+
+    <!-- Main Workspace: Left Tool Rail + Chart Stage + Right Jupiter Trade Dock -->
+    <div class="workspace">
+      <aside class="left-rail" aria-label="Chart Drawing Tools">
+        <button type="button" class="rail-tool is-active" data-tool="crosshair" title="Crosshair">✛</button>
+        <button type="button" class="rail-tool" data-tool="hline" title="Place Horizontal Price Line (click chart)">―</button>
+        <button type="button" class="rail-tool" data-tool="measure" title="Measure % Delta (click 2 points)">📏</button>
+        <button type="button" class="rail-tool" data-tool="zoom-in" title="Zoom In">⊕</button>
+        <button type="button" class="rail-tool" data-tool="zoom-out" title="Zoom Out">⊖</button>
+        <button type="button" class="rail-tool" data-tool="fit" title="Reset Zoom">⊡</button>
+        <div class="rail-sep"></div>
+        <button type="button" class="rail-tool" data-tool="clear-lines" title="Clear Drawn Price Lines">🗑</button>
+      </aside>
+
+      <section class="chart-area">
+        <div id="heatmap-overlay" class="heatmap-panel" hidden>
+          <div class="heatmap-head">
+            <span><strong>Crypto Perps &amp; xStocks Heatmap</strong> · Live 24h % &amp; Funding / Basis</span>
+            <button type="button" id="heatmap-close-btn" class="mini-close">✕</button>
+          </div>
+          <div id="heatmap-grid" class="heatmap-grid"></div>
+        </div>
+
+        <div id="chart-stage" class="chart-stage">
+          <div id="chart-loading" class="chart-loading" hidden>Loading market microstructure…</div>
+        </div>
+
+        <footer class="chart-bottombar">
+          <div class="range-pills" id="range-pills">
+            <button type="button" class="range-btn" data-range="1d">1d</button>
+            <button type="button" class="range-btn" data-range="5d">5d</button>
+            <button type="button" class="range-btn" data-range="1m">1m</button>
+            <button type="button" class="range-btn" data-range="3m">3m</button>
+            <button type="button" class="range-btn" data-range="6m">6m</button>
+            <button type="button" class="range-btn" data-range="1y">1y</button>
+            <button type="button" class="range-btn is-active" data-range="all">All</button>
+          </div>
+          <div class="bottom-meta">
+            <span id="measure-readout" class="measure-readout" hidden></span>
+            <span id="chart-status-pill" class="status-dot-label">LIVE · Binance + Hyperliquid + Jupiter</span>
+            <span id="berlin-time">--:--:-- BER</span>
+          </div>
+        </footer>
+      </section>
+
+      <!-- Right Docked Jupiter Execution & Signals Panel -->
+      <aside class="right-dock" id="right-dock">
+        <div class="dock-tabs">
+          <button type="button" class="dock-tab is-active" data-dock-tab="jupiter">Jupiter Trade</button>
+          <button type="button" class="dock-tab" data-dock-tab="signals">Signals <span id="signals-count" class="count-pill">0</span></button>
+          <button type="button" class="dock-tab" data-dock-tab="markets">Markets</button>
+        </div>
+
+        <!-- TAB 1: JUPITER TRADE -->
+        <div class="dock-pane is-active" id="dock-pane-jupiter">
+          <div class="trade-card">
+            <div class="trade-head">
+              <div class="cat-chips" id="swap-cat-chips">
+                <button type="button" class="chip is-active" data-tok-cat="all">All</button>
+                <button type="button" class="chip" data-tok-cat="crypto">Crypto</button>
+                <button type="button" class="chip" data-tok-cat="xstock">xStocks (24/7)</button>
+              </div>
+              <span class="jup-badge">Ultra v1</span>
+            </div>
+
+            <div class="side-toggle">
+              <button type="button" class="side-btn is-buy is-active" id="side-buy-btn">BUY</button>
+              <button type="button" class="side-btn is-sell" id="side-sell-btn">SELL</button>
+            </div>
+
+            <div class="swap-box">
+              <div class="swap-box-top">
+                <span>You Pay</span>
+                <span class="bal-label">Bal: <strong id="in-balance">10,000.00</strong></span>
+              </div>
+              <div class="swap-row">
+                <select id="in-token-sel" class="tok-select"></select>
+                <input id="in-amount-input" class="amt-input" type="number" min="0" step="any" value="100" placeholder="0.00">
+              </div>
+              <div class="pct-row">
+                <button type="button" class="pct-btn" data-pct="0.25">25%</button>
+                <button type="button" class="pct-btn" data-pct="0.5">50%</button>
+                <button type="button" class="pct-btn" data-pct="0.75">75%</button>
+                <button type="button" class="pct-btn" data-pct="1">MAX</button>
+              </div>
+            </div>
+
+            <div class="flip-row">
+              <button type="button" id="flip-tokens-btn" class="flip-btn" title="Invert pair">⇅</button>
+            </div>
+
+            <div class="swap-box">
+              <div class="swap-box-top">
+                <span>You Receive</span>
+                <span class="bal-label" id="out-usd-est">$0.00</span>
+              </div>
+              <div class="swap-row">
+                <select id="out-token-sel" class="tok-select"></select>
+                <input id="out-amount-display" class="amt-input is-readonly" type="text" readonly value="—" placeholder="0.00">
+              </div>
+            </div>
+
+            <div class="quote-details" id="quote-details">
+              <div class="q-row"><span>Rate</span><strong id="q-rate">—</strong></div>
+              <div class="q-row"><span>Price Impact</span><strong id="q-impact">—</strong></div>
+              <div class="q-row"><span>Route (Jupiter)</span><strong id="q-route">—</strong></div>
+              <div class="q-row"><span>Platform / MEV</span><strong id="q-fee">Ultra MEV-Protected</strong></div>
+              <div class="q-row" id="q-basis-row" hidden><span>xStock Basis vs Equity</span><strong id="q-basis">—</strong></div>
+            </div>
+
+            <div id="swap-feedback" class="swap-feedback" hidden></div>
+
+            <button type="button" id="execute-swap-btn" class="exec-btn">
+              Execute Paper Swap
+            </button>
+            <div class="exec-subnote" id="exec-subnote">
+              Real-time Jupiter Ultra v1 pricing · Simulated $10k paper balance
+            </div>
+          </div>
+
+          <!-- Account & Positions -->
+          <div class="positions-card">
+            <div class="pos-head">
+              <div>
+                <div class="pos-title" id="acct-title">Paper Portfolio</div>
+                <div class="pos-equity" id="acct-equity">$10,000.00 <span id="acct-pnl" class="neu">(0.00%)</span></div>
+              </div>
+              <div class="pos-actions">
+                <button type="button" id="refresh-acct-btn" class="mini-btn" title="Refresh Balances">↻</button>
+                <button type="button" id="reset-paper-btn" class="mini-btn" title="Reset to $10,000 USDC">Reset</button>
+              </div>
+            </div>
+            <div id="positions-list" class="positions-list"></div>
+          </div>
+
+          <!-- Trade Blotter -->
+          <div class="positions-card">
+            <div class="pos-head">
+              <div class="pos-title">Recent Executions</div>
+              <span class="muted-xs" id="trades-count">0 fills</span>
+            </div>
+            <div id="trades-list" class="trades-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB 2: SIGNALS -->
+        <div class="dock-pane" id="dock-pane-signals" hidden>
+          <div class="pane-header">
+            <span>Quantitative Setups</span>
+            <button type="button" id="refresh-signals-btn" class="mini-btn">↻ Scan</button>
+          </div>
+          <div id="signals-list" class="signals-list"></div>
+        </div>
+
+        <!-- TAB 3: MARKETS -->
+        <div class="dock-pane" id="dock-pane-markets" hidden>
+          <div class="pane-header">
+            <input type="search" id="market-filter-input" class="dock-search" placeholder="Filter SOLUSDT, NVDAx, AAPL...">
+          </div>
+          <div class="cat-chips" id="mkt-cat-chips">
+            <button type="button" class="chip is-active" data-mkt-cat="perps">Perps</button>
+            <button type="button" class="chip" data-mkt-cat="xstocks">xStocks</button>
+            <button type="button" class="chip" data-mkt-cat="tradfi">TradFi</button>
+          </div>
+          <div id="dock-markets-list" class="markets-list"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Quick Navigation Drawer -->
+  <div id="nav-drawer" class="modal-backdrop" hidden>
+    <div class="drawer-panel">
+      <div class="modal-head">
+        <strong>ATLAS TERMINAL 3.0</strong>
+        <button type="button" class="mini-close" data-close-modal="nav-drawer">✕</button>
+      </div>
+      <nav class="drawer-links">
+        <a href="/">Landing Overview</a>
+        <a href="/trade" class="is-active">Pro Trading &amp; Jupiter DEX</a>
+        <a href="/terminal">Macro &amp; Fundamental Desk</a>
+        <a href="/pulse">Atlas Pulse Live Feed</a>
+        <a href="/docs" target="_blank" rel="noopener">OpenAPI / Swagger Docs</a>
+      </nav>
+    </div>
+  </div>
+
+  <!-- Symbol & Jupiter Mint Search Modal -->
+  <div id="symbol-modal" class="modal-backdrop" hidden>
+    <div class="modal-box modal-lg">
+      <div class="modal-head">
+        <strong>Select Market or Token</strong>
+        <button type="button" class="mini-close" data-close-modal="symbol-modal">✕</button>
+      </div>
+      <input type="search" id="symbol-search-input" class="modal-search" placeholder="Search symbol, xStock (NVDAx), Perp (BTCUSDT) or Solana Mint..." autocomplete="off">
+      <div class="cat-chips" id="modal-cat-chips">
+        <button type="button" class="chip is-active" data-search-cat="all">All</button>
+        <button type="button" class="chip" data-search-cat="perps">Crypto Perps</button>
+        <button type="button" class="chip" data-search-cat="xstocks">Tokenized Stocks (xStocks)</button>
+        <button type="button" class="chip" data-search-cat="solana">Solana Tokens</button>
+        <button type="button" class="chip" data-search-cat="tradfi">Stocks / Macro / Commodities</button>
+      </div>
+      <div id="symbol-modal-list" class="symbol-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Price Alert Modal -->
+  <div id="alert-modal" class="modal-backdrop" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong>Quick Price Alert</strong>
+        <button type="button" class="mini-close" data-close-modal="alert-modal">✕</button>
+      </div>
+      <form id="trade-alert-form" class="modal-form">
+        <label>Symbol <select id="trade-alert-sym"></select></label>
+        <label>Condition
+          <select id="trade-alert-dir">
+            <option value="above">Price ≥ Target</option>
+            <option value="below">Price ≤ Target</option>
+          </select>
+        </label>
+        <label>Target Price <input id="trade-alert-target" type="number" step="any" required></label>
+        <label>Currency
+          <select id="trade-alert-ccy">
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+          </select>
+        </label>
+        <button type="submit" class="exec-btn">Save Alert</button>
+      </form>
+      <div id="trade-alert-msg" class="muted-xs"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop" hidden>
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong>Jupiter &amp; Chart Settings</strong>
+        <button type="button" class="mini-close" data-close-modal="settings-modal">✕</button>
+      </div>
+      <form id="settings-form" class="modal-form">
+        <label>
+          <span>Optional Jupiter Developer API Key (<a href="https://portal.jup.ag" target="_blank" rel="noopener">portal.jup.ag</a>)</span>
+          <input id="cfg-jup-key" type="password" placeholder="Leave blank for free keyless tier (~1 RPS)">
+        </label>
+        <label>
+          <span>Solana Mainnet RPC URL</span>
+          <input id="cfg-sol-rpc" type="url" value="https://api.mainnet-beta.solana.com">
+        </label>
+        <button type="submit" class="exec-btn">Save Settings</button>
+      </form>
+      <div id="settings-status" class="muted-xs"></div>
+    </div>
+  </div>
+</body>
+</html>

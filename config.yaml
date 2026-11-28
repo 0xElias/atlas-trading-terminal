@@ -1,0 +1,39 @@
+# SEC verlangt einen identifizierbaren User-Agent mit Kontaktadresse.
+# Bitte eigene E-Mail eintragen; leer = generischer Hinweis im Log.
+sec_email: ''
+# SQLite-Datei relativ zum Projektordner.
+database: atlas.sqlite3
+# Optionaler Jupiter Developer API Key (https://portal.jup.ag). Leer = Free Keyless Tier (~1 RPS).
+jupiter_api_key: ''
+# Solana RPC Endpoint fuer Wallet-Guthaben & On-Chain-Status.
+solana_rpc_url: 'https://api.mainnet-beta.solana.com'
+# FinBERT wird beim ersten News-Abruf lokal heruntergeladen.
+tickers:
+  - {symbol: AAPL, name: Apple, region: US, type: Aktie}
+  - {symbol: MSFT, name: Microsoft, region: US, type: Aktie}
+  - {symbol: NVDA, name: Nvidia, region: US, type: Aktie}
+  - {symbol: AMZN, name: Amazon, region: US, type: Aktie}
+  - {symbol: GOOGL, name: Alphabet, region: US, type: Aktie}
+  - {symbol: META, name: Meta Platforms, region: US, type: Aktie}
+  - {symbol: TSLA, name: Tesla, region: US, type: Aktie}
+  - {symbol: JPM, name: JPMorgan Chase, region: US, type: Aktie}
+  - {symbol: V, name: Visa, region: US, type: Aktie}
+  - {symbol: SAP.DE, name: SAP, region: DE, type: Aktie}
+  - {symbol: SIE.DE, name: Siemens, region: DE, type: Aktie}
+  - {symbol: ALV.DE, name: Allianz, region: DE, type: Aktie}
+  - {symbol: DTE.DE, name: Deutsche Telekom, region: DE, type: Aktie}
+  - {symbol: RHM.DE, name: Rheinmetall, region: DE, type: Aktie}
+  - {symbol: SPY, name: SPDR S&P 500, region: US, type: ETF}
+  - {symbol: QQQ, name: Invesco QQQ, region: US, type: ETF}
+  - {symbol: URTH, name: iShares MSCI World, region: US, type: ETF}
+  - {symbol: ^GDAXI, name: DAX, region: DE, type: Index}
+  - {symbol: ^STOXX50E, name: Euro Stoxx 50, region: DE, type: Index}
+  - {symbol: ^VIX, name: CBOE Volatility Index, region: US, type: Index}
+  - {symbol: EURUSD=X, name: EUR/USD, region: US, type: Index}
+  - {symbol: DX-Y.NYB, name: US Dollar Index, region: US, type: Index}
+  - {symbol: GC=F, name: Gold Futures, region: US, type: Rohstoff}
+  - {symbol: SI=F, name: Silber Futures, region: US, type: Rohstoff}
+  - {symbol: CL=F, name: WTI Rohoel, region: US, type: Rohstoff}
+  - {symbol: BTC-USD, name: Bitcoin, region: CRYPTO, type: Krypto}
+  - {symbol: ETH-USD, name: Ethereum, region: CRYPTO, type: Krypto}
+  - {symbol: SOL-USD, name: Solana, region: CRYPTO, type: Krypto}

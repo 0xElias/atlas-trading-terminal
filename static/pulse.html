@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05060a">
+  <title>ATLAS PULSE — Live Market &amp; Crypto Feed</title>
+  <link rel="stylesheet" href="/static/pulse.css">
+  <script defer src="/static/pulse_charts.js"></script>
+  <script defer src="/static/pulse.js"></script>
+</head>
+<body class="mode-reel">
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <header class="top-chrome">
+      <div class="ticker-tape-wrap" aria-label="Live Ticker Tape">
+        <div id="ticker-tape" class="ticker-tape">
+          <div class="tape-track" id="tape-track">
+            <span class="tape-skeleton">Lade Live-Kurse …</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud">
+        <div class="hud-left">
+          <a href="/" id="brand-btn" class="brand" title="Atlas Landing">
+            <span class="brand-mark" aria-hidden="true">◉</span>
+            <span class="brand-text">ATLAS <strong>PULSE</strong></span>
+          </a>
+          <div id="live-pill" class="live-pill is-connecting" role="status" aria-live="polite">
+            <span class="live-dot"></span>
+            <span class="live-label">CONNECTING</span>
+          </div>
+          <nav class="suite-pills" aria-label="Workspace Switcher">
+            <a href="/trade" class="suite-pill">Trade ⚡</a>
+            <a href="/terminal" class="suite-pill">Terminal</a>
+            <a href="/pulse" class="suite-pill is-active">Pulse</a>
+          </nav>
+        </div>
+
+        <div class="hud-center">
+          <span id="berlin-clock" class="berlin-clock">--:--:--</span>
+          <span id="market-badge" class="market-badge is-closed">CLOSED</span>
+        </div>
+
+        <div class="hud-actions">
+          <button type="button" id="search-btn" class="hud-btn" title="Suche &amp; Ticker hinzufügen (/)" aria-label="Suche und Ticker hinzufügen">
+            <span aria-hidden="true">🔍</span>
+          </button>
+          <button type="button" id="mode-btn" class="hud-btn hud-btn-pill" title="Ansicht wechseln: Reel / Grid" aria-label="Ansicht wechseln">
+            <span id="mode-label">REEL</span>
+          </button>
+          <button type="button" id="refresh-btn" class="hud-btn" title="Alle Daten aktualisieren" aria-label="Aktualisieren">
+            <span class="refresh-icon" aria-hidden="true">↻</span>
+          </button>
+          <button type="button" id="alerts-btn" class="hud-btn hud-btn-alert" title="Kursalarme" aria-label="Kursalarme">
+            <span aria-hidden="true">🔔</span>
+            <span id="alerts-badge" class="alerts-badge" hidden>0</span>
+          </button>
+        </div>
+      </div>
+
+      <nav id="cat-bar" class="cat-bar" aria-label="Feed-Kategorien">
+        <button type="button" class="cat-pill active" data-cat="for-you">For You ✨</button>
+        <button type="button" class="cat-pill" data-cat="crypto">Crypto ⚡</button>
+        <button type="button" class="cat-pill" data-cat="xstocks">xStocks 🪙</button>
+        <button type="button" class="cat-pill" data-cat="movers">Movers 🔥</button>
+        <button type="button" class="cat-pill" data-cat="news">News 📰</button>
+        <button type="button" class="cat-pill" data-cat="macro">Makro 🌍</button>
+        <button type="button" class="cat-pill" data-cat="portfolio">Depot 💼</button>
+        <button type="button" class="cat-pill" data-cat="calendar">Kalender 📅</button>
+        <button type="button" class="cat-pill" data-cat="watchlist">Watchlist ⭐</button>
+      </nav>
+    </header>
+
+    <main id="feed-stage" class="feed-stage">
+      <div id="feed" class="feed" tabindex="0" aria-live="polite">
+        <div class="boot-skeleton">
+          <div class="skel-card glass-card">
+            <div class="skel-line w-40"></div>
+            <div class="skel-line w-70 h-lg"></div>
+            <div class="skel-chart"></div>
+            <div class="skel-line w-90"></div>
+          </div>
+        </div>
+      </div>
+
+      <aside id="feed-progress" class="feed-progress" aria-label="Feed-Fortschritt">
+        <div class="progress-track">
+          <div id="progress-thumb" class="progress-thumb"></div>
+        </div>
+        <span id="progress-count" class="progress-count">0/0</span>
+      </aside>
+    </main>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden>
+    <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+      <header class="sheet-header">
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="sheet-title-row">
+          <div>
+            <div id="sheet-kicker" class="sheet-kicker"></div>
+            <h2 id="sheet-title" class="sheet-title">Details</h2>
+          </div>
+          <button type="button" id="sheet-close" class="sheet-close" aria-label="Schließen (Esc)">✕</button>
+        </div>
+      </header>
+      <div id="sheet-body" class="sheet-body"></div>
+    </section>
+  </div>
+</body>
+</html>
