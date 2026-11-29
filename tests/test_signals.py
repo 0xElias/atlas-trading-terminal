@@ -1,6 +1,7 @@
+from conftest import seed_macro, seed_series
+
 from atlas.jupiter import TOKENS_BY_SYMBOL
 from atlas.signals import generate_signals
-from conftest import seed_macro, seed_series
 
 
 def test_deterministic_signals_across_classes(app_ctx, monkeypatch):
@@ -53,3 +54,75 @@ def test_deterministic_signals_across_classes(app_ctx, monkeypatch):
     assert 'basis-NVDAx' in ids
     assert 'macro-vix-elevated' in ids
     assert 'crypto-fg-extreme-fear' in ids
+
+
+def test_multi_exchange_signals_with_mocked_aggregator(app_ctx, monkeypatch):
+    _, app, _, _ = app_ctx
+    db = app.state.db
+
+    monkeypatch.setattr(app.state.crypto, 'get_perp_chart', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('offline')))
+    monkeypatch.setattr(app.state.crypto, 'get_perp_markets', lambda: {'markets': []})
+    monkeypatch.setattr(app.state.crypto, 'get_global_overview', lambda: {})
+    monkeypatch.setattr(app.state.jupiter, 'get_registry_with_prices', lambda *a, **kw: [])
+
+    class _FakeAggregator:
+        def get_aggregated_markets(self, limit=35):
+            return {
+                'markets': [
+                    {
+                        'symbol': 'BTCUSDT',
+                        'base': 'BTC',
+                        'funding_spread_8h_pct': 0.045,
+                        'funding_arb_apr_pct': 49.275,
+                        'best_long_venue': 'Hyperliquid',
+                        'best_short_venue': 'Bybit',
+                        'coinbase_premium_pct': 0.14,
+                    },
+                    {
+                        'symbol': 'SOLUSDT',
+                        'base': 'SOL',
+                        'funding_spread_8h_pct': 0.028,
+                        'funding_arb_apr_pct': 30.66,
+                        'best_long_venue': 'OKX',
+                        'best_short_venue': 'Binance',
+                        'coinbase_premium_pct': -0.11,
+                    },
+                ],
+                'summary': {},
+            }
+
+        def get_deribit_overview(self):
+            return {
+                'btc': {
+                    'dvol': 68.4,
+                    'dvol_change_24h': 6.2,
+                    'put_call_oi_ratio': 0.58,
+                },
+                'eth': {'dvol': 72.1},
+            }
+
+    res = generate_signals(db, app.state.crypto, app.state.jupiter, exchange_agg=_FakeAggregator())
+    by_id = {s['id']: s for s in res['signals']}
+
+    assert 'arb-fr-BTCUSDT' in by_id
+    assert by_id['arb-fr-BTCUSDT']['severity'] == 'high'
+    assert by_id['arb-fr-BTCUSDT']['category'] == 'Funding Arb'
+    assert by_id['arb-fr-BTCUSDT']['asset_class'] == 'Cross-Exchange Arb'
+    assert by_id['arb-fr-BTCUSDT']['metric_label'] == 'Arb APR'
+    assert '49.3%' in by_id['arb-fr-BTCUSDT']['metric_value']
+
+    assert 'arb-fr-SOLUSDT' in by_id
+    assert by_id['arb-fr-SOLUSDT']['severity'] == 'medium'
+
+    assert 'cb-prem-BTCUSDT' in by_id
+    assert by_id['cb-prem-BTCUSDT']['direction'] == 'LONG'
+    assert by_id['cb-prem-BTCUSDT']['category'] == 'Coinbase Premium'
+    assert by_id['cb-prem-BTCUSDT']['asset_class'] == 'Coinbase Spot'
+
+    assert 'cb-prem-SOLUSDT' in by_id
+    assert by_id['cb-prem-SOLUSDT']['direction'] == 'SHORT'
+
+    assert 'deribit-dvol-btc' in by_id
+    assert by_id['deribit-dvol-btc']['metric_label'] == 'BTC DVOL'
+    assert by_id['deribit-dvol-btc']['asset_class'] == 'Deribit Options'
+    assert by_id['deribit-dvol-btc']['category'] == 'Implied Volatility'

@@ -4,21 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#09090b">
-  <title>Atlas Terminal — Trade &amp; Jupiter Ultra Execution</title>
+  <title>Atlas Terminal — Multi-Pane Market Charts</title>
   <link rel="stylesheet" href="/static/atlas-shell.css">
-  <link rel="stylesheet" href="/static/trade.css">
+  <link rel="stylesheet" href="/static/charts.css">
   <script defer src="https://cdn.jsdelivr.net/npm/lightweight-charts@5/dist/lightweight-charts.standalone.production.js"></script>
-  <script defer src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
-  <script defer src="/static/atlas-wallet.js"></script>
   <script defer src="/static/atlas-shell.js"></script>
-  <script defer src="/static/trade.js"></script>
+  <script defer src="/static/charts.js"></script>
 </head>
 <body>
   <div class="app-root">
     <div id="atlas-topbar-mount"></div>
 
     <!-- 46px Market & Chart Control Toolbar -->
-    <div class="trade-toolbar" role="toolbar" aria-label="Chart Controls">
+    <div class="chart-toolbar" role="toolbar" aria-label="Chart Controls">
       <div class="toolbar-left">
         <button type="button" id="symbol-btn" class="tool-symbol-btn" title="Switch Market (/)">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -38,12 +36,13 @@
           <span>Compare</span>
         </button>
 
-        <div class="trade-telemetry" id="header-telemetry">
+        <div class="chart-telemetry" id="header-telemetry">
           <span class="tele-item"><small>Price</small><strong id="hdr-price" class="atlas-num">—</strong></span>
           <span class="tele-item"><small>24h</small><strong id="hdr-chg" class="atlas-num">—</strong></span>
           <span class="tele-item"><small>24h Vol</small><strong id="hdr-vol" class="atlas-num">—</strong></span>
           <span class="tele-item" id="hdr-oi-wrap"><small>Open Int.</small><strong id="hdr-oi" class="atlas-num">—</strong></span>
           <span class="tele-item" id="hdr-fr-wrap"><small>8h Fund</small><strong id="hdr-fr" class="atlas-num">—</strong></span>
+          <span class="tele-item" id="hdr-cbprem-wrap" hidden><small>CB Prem</small><strong id="hdr-cbprem" class="atlas-num">—</strong></span>
           <span class="tele-item" id="hdr-basis-wrap" hidden><small>vs TradFi</small><strong id="hdr-basis" class="atlas-num">—</strong></span>
         </div>
       </div>
@@ -72,6 +71,7 @@
             <label class="check-row"><input type="checkbox" data-ind="oi" checked> Open Interest (Candles)</label>
             <label class="check-row"><input type="checkbox" data-ind="funding" checked> OI-Weighted Funding Rate</label>
             <label class="check-row"><input type="checkbox" data-ind="premium" checked> Aggregated Premium / Basis</label>
+            <label class="check-row"><input type="checkbox" data-ind="cbPremium" checked> Coinbase Premium Index (%)</label>
             <label class="check-row"><input type="checkbox" data-ind="ma"> Moving Averages (MA50 / MA200)</label>
             <label class="check-row"><input type="checkbox" data-ind="mono" checked> Monochrome Candles</label>
           </div>
@@ -96,16 +96,16 @@
           </svg>
         </button>
 
-        <button type="button" id="dock-toggle-btn" class="atlas-btn atlas-btn-sm is-dock-open" title="Toggle Execution Dock">
+        <button type="button" id="panel-toggle-btn" class="atlas-btn atlas-btn-sm is-panel-open" title="Toggle Markets &amp; Signals Sidebar">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>
           </svg>
-          <span>Dock</span>
+          <span>Panel</span>
         </button>
       </div>
     </div>
 
-    <!-- Main Workspace: Left Tool Rail + Chart Stage + Right Jupiter Execution Dock -->
+    <!-- Main Workspace: Left Drawing Rail + Full Chart Stage + Collapsible Intelligence Sidebar -->
     <div class="workspace">
       <aside class="left-rail" aria-label="Chart Drawing Tools">
         <button type="button" class="rail-tool is-active" data-tool="crosshair" title="Crosshair" aria-label="Crosshair">
@@ -181,187 +181,56 @@
           </div>
           <div class="bottom-meta">
             <span id="measure-readout" class="measure-readout" hidden></span>
-            <span id="chart-status-pill" class="status-dot-label">LIVE · Binance + Hyperliquid + Jupiter</span>
+            <span id="chart-status-pill" class="status-dot-label">LIVE · Binance + Hyperliquid</span>
           </div>
         </footer>
       </section>
 
-      <!-- Right Docked Jupiter Ultra v1 Execution & Markets Panel -->
-      <aside class="right-dock" id="right-dock">
-        <div class="dock-tabs" role="tablist" aria-label="Execution Dock">
-          <button type="button" class="dock-tab is-active" data-dock-tab="swap" role="tab" aria-selected="true">Swap</button>
-          <button type="button" class="dock-tab" data-dock-tab="signals" role="tab" aria-selected="false">Signals <span id="signals-count" class="count-pill">0</span></button>
-          <button type="button" class="dock-tab" data-dock-tab="markets" role="tab" aria-selected="false">Markets</button>
+      <!-- Collapsible Market Intelligence Sidebar (Markets, Venues & Signals) -->
+      <aside class="right-panel" id="right-panel" aria-label="Markets, Venues &amp; Signals">
+        <div class="panel-tabs" role="tablist" aria-label="Intelligence Panel">
+          <button type="button" class="panel-tab is-active" data-panel-tab="markets" role="tab" aria-selected="true">Markets</button>
+          <button type="button" class="panel-tab" data-panel-tab="venues" role="tab" aria-selected="false">Venues <span id="venues-count" class="count-pill">0</span></button>
+          <button type="button" class="panel-tab" data-panel-tab="signals" role="tab" aria-selected="false">Signals <span id="signals-count" class="count-pill">0</span></button>
         </div>
 
-        <!-- TAB 1: SWAP (JUPITER ULTRA V1) -->
-        <div class="dock-pane is-active" id="dock-pane-swap">
-          <div class="atlas-card trade-card">
-            <div class="trade-head">
-              <div class="trade-head-left">
-                <span class="trade-head-title">Jupiter Ultra</span>
-                <span class="atlas-badge atlas-badge-pos">v1</span>
-              </div>
-              <div class="quote-refresh-group">
-                <span id="quote-countdown" class="quote-countdown atlas-num" title="Auto-refresh quote">12s</span>
-                <button type="button" id="refresh-quote-btn" class="mini-icon-btn" title="Refresh quote now" aria-label="Refresh quote">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
-                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-
-            <div class="side-toggle">
-              <button type="button" class="side-btn is-buy is-active" id="side-buy-btn">BUY</button>
-              <button type="button" class="side-btn is-sell" id="side-sell-btn">SELL</button>
-            </div>
-
-            <!-- You Pay -->
-            <div class="swap-box">
-              <div class="swap-box-top">
-                <span>You Pay</span>
-                <div class="swap-bal-wrap">
-                  <span class="bal-label">Bal: <strong id="in-balance" class="atlas-num">0.00</strong></span>
-                  <button type="button" class="amt-quick-btn" data-pct="0.5">HALF</button>
-                  <button type="button" class="amt-quick-btn" data-pct="1">MAX</button>
-                </div>
-              </div>
-              <div class="swap-row">
-                <button type="button" id="in-token-btn" class="tok-pill-btn" aria-label="Select input token">
-                  <span class="tok-pill-avatar" id="in-token-avatar"></span>
-                  <span class="tok-pill-sym" id="in-token-sym">USDC</span>
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                </button>
-                <input id="in-amount-input" class="amt-input atlas-num" type="number" min="0" step="any" value="100" placeholder="0.00">
-              </div>
-              <div class="swap-box-sub">
-                <span id="in-tok-name" class="muted-xs">USD Coin</span>
-                <span id="in-usd-est" class="muted-xs atlas-num">$0.00</span>
-              </div>
-            </div>
-
-            <div class="flip-row">
-              <button type="button" id="flip-tokens-btn" class="flip-btn" title="Invert swap direction" aria-label="Invert swap direction">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <polyline points="17 11 12 6 7 11"/><polyline points="17 18 12 13 7 18"/>
-                </svg>
-              </button>
-            </div>
-
-            <!-- You Receive -->
-            <div class="swap-box">
-              <div class="swap-box-top">
-                <span>You Receive</span>
-                <span class="bal-label">Bal: <strong id="out-balance" class="atlas-num">0.00</strong></span>
-              </div>
-              <div class="swap-row">
-                <button type="button" id="out-token-btn" class="tok-pill-btn" aria-label="Select output token">
-                  <span class="tok-pill-avatar" id="out-token-avatar"></span>
-                  <span class="tok-pill-sym" id="out-token-sym">SOL</span>
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                </button>
-                <input id="out-amount-display" class="amt-input is-readonly atlas-num" type="text" readonly value="—" placeholder="0.00">
-              </div>
-              <div class="swap-box-sub">
-                <span id="out-tok-name" class="muted-xs">Solana</span>
-                <span id="out-usd-est" class="muted-xs atlas-num">$0.00</span>
-              </div>
-            </div>
-
-            <!-- Jupiter Shield Security Warnings -->
-            <div id="shield-warnings" class="shield-box" hidden></div>
-
-            <!-- Quote Breakdown -->
-            <div class="quote-details" id="quote-details">
-              <div class="q-row"><span>Effective Rate</span><strong id="q-rate">—</strong></div>
-              <div class="q-row"><span>Price Impact</span><strong id="q-impact">—</strong></div>
-              <div class="q-row"><span>DEX Route</span><strong id="q-route">—</strong></div>
-              <div class="q-row">
-                <span>Execution</span>
-                <strong id="q-exec-wrap"><span id="q-fee">Ultra MEV-Protected</span></strong>
-              </div>
-              <div class="q-row" id="q-basis-row" hidden><span>xStock vs TradFi Basis</span><strong id="q-basis">—</strong></div>
-            </div>
-
-            <div id="swap-feedback" class="swap-feedback" hidden></div>
-
-            <button type="button" id="execute-swap-btn" class="atlas-btn atlas-btn-primary exec-btn">
-              Connect Solana Wallet
-            </button>
-            <div class="exec-subnote" id="exec-subnote">
-              Non-custodial Solana VersionedTransaction · Sign directly in your wallet
-            </div>
+        <div class="panel-pane is-active" id="panel-pane-markets">
+          <div class="panel-header">
+            <input type="search" id="market-filter-input" class="atlas-input panel-search" placeholder="Filter SOLUSDT, NVDAx, AAPL…">
           </div>
-
-          <!-- Live Wallet Holdings -->
-          <div class="atlas-card positions-card">
-            <div class="pos-head">
-              <div>
-                <div class="pos-title" id="acct-title">Wallet Holdings</div>
-                <div class="pos-equity atlas-num" id="acct-equity">Not Connected</div>
-              </div>
-              <div class="pos-actions">
-                <button type="button" id="refresh-acct-btn" class="atlas-btn atlas-btn-sm" title="Refresh Balances" aria-label="Refresh Balances">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                    <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
-                    <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
-                  </svg>
-                </button>
-              </div>
-            </div>
-            <div id="positions-list" class="positions-list">
-              <div class="muted-xs">Connect a Solana wallet or watch address to view live SPL &amp; Token-2022 balances.</div>
-            </div>
+          <div class="cat-chips" id="mkt-cat-chips">
+            <button type="button" class="chip is-active" data-mkt-cat="perps">Perps</button>
+            <button type="button" class="chip" data-mkt-cat="xstocks">xStocks 24/7</button>
+            <button type="button" class="chip" data-mkt-cat="tradfi">TradFi</button>
           </div>
-
-          <!-- Live On-Chain Executions -->
-          <div class="atlas-card positions-card">
-            <div class="pos-head">
-              <div class="pos-title">Live Executions</div>
-              <span class="muted-xs atlas-num" id="trades-count">0 fills</span>
-            </div>
-            <div id="trades-list" class="trades-list">
-              <div class="muted-xs">No live Solana executions recorded yet.</div>
-            </div>
-          </div>
+          <div id="panel-markets-list" class="markets-list"></div>
         </div>
 
-        <!-- TAB 2: SIGNALS -->
-        <div class="dock-pane" id="dock-pane-signals" hidden>
-          <div class="pane-header">
+        <div class="panel-pane" id="panel-pane-venues" hidden>
+          <div class="panel-header">
+            <span>Multi-Venue Matrix</span>
+            <button type="button" id="refresh-venues-btn" class="atlas-btn atlas-btn-sm">Refresh</button>
+          </div>
+          <div id="venues-summary" class="venues-summary-grid"></div>
+          <div id="venues-matrix" class="venues-matrix-wrap"></div>
+        </div>
+
+        <div class="panel-pane" id="panel-pane-signals" hidden>
+          <div class="panel-header">
             <span>Quantitative Setups</span>
             <button type="button" id="refresh-signals-btn" class="atlas-btn atlas-btn-sm">Scan</button>
           </div>
           <div id="signals-list" class="signals-list"></div>
         </div>
-
-        <!-- TAB 3: MARKETS -->
-        <div class="dock-pane" id="dock-pane-markets" hidden>
-          <div class="pane-header">
-            <input type="search" id="market-filter-input" class="atlas-input" placeholder="Filter SOLUSDT, NVDAx, AAPL…">
-          </div>
-          <div class="cat-chips" id="mkt-cat-chips">
-            <button type="button" class="chip is-active" data-mkt-cat="perps">Perps</button>
-            <button type="button" class="chip" data-mkt-cat="xstocks">xStocks</button>
-            <button type="button" class="chip" data-mkt-cat="tradfi">TradFi</button>
-          </div>
-          <div id="dock-markets-list" class="markets-list"></div>
-        </div>
       </aside>
     </div>
   </div>
 
-  <!-- Market Search Modal -->
+  <!-- Market Search Modal (Chart / Compare Selection) -->
   <div id="symbol-modal" class="atlas-modal-backdrop" hidden>
-    <div class="atlas-modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="symbol-modal-title">
+    <div class="atlas-modal modal-lg" role="dialog" aria-modal="true" aria-label="Select Market">
       <div class="atlas-modal-head">
-        <h2 id="symbol-modal-title" class="atlas-modal-title">Select Market</h2>
+        <h2 class="atlas-modal-title" id="symbol-modal-title">Select Market</h2>
         <button type="button" class="atlas-modal-close" data-close-modal="symbol-modal" aria-label="Close">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
@@ -369,79 +238,54 @@
         </button>
       </div>
       <div class="atlas-modal-body">
-        <input type="search" id="symbol-search-input" class="atlas-input" placeholder="Search symbol, xStock (NVDAx), Perp (BTCUSDT) or Solana Mint…" autocomplete="off" spellcheck="false">
+        <input type="search" id="symbol-search-input" class="atlas-input" placeholder="Search symbol, xStock (NVDAx), Perp (BTCUSDT) or Equity…" autocomplete="off">
         <div class="cat-chips" id="modal-cat-chips">
           <button type="button" class="chip is-active" data-search-cat="all">All</button>
           <button type="button" class="chip" data-search-cat="perps">Crypto Perps</button>
-          <button type="button" class="chip" data-search-cat="xstocks">xStocks 24/7</button>
-          <button type="button" class="chip" data-search-cat="solana">Solana Tokens</button>
-          <button type="button" class="chip" data-search-cat="tradfi">Equities &amp; Macro</button>
+          <button type="button" class="chip" data-search-cat="xstocks">xStocks (24/7)</button>
+          <button type="button" class="chip" data-search-cat="tradfi">Stocks / Macro / Commodities</button>
         </div>
         <div id="symbol-modal-list" class="symbol-modal-list"></div>
       </div>
     </div>
   </div>
 
-  <!-- Jupiter Token Selector Modal -->
-  <div id="token-modal" class="atlas-modal-backdrop" hidden>
-    <div class="atlas-modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="token-modal-title">
-      <div class="atlas-modal-head">
-        <h2 id="token-modal-title" class="atlas-modal-title">Select Solana Token</h2>
-        <button type="button" class="atlas-modal-close" data-close-modal="token-modal" aria-label="Close">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
-      </div>
-      <div class="atlas-modal-body">
-        <input type="search" id="token-search-input" class="atlas-input" placeholder="Search token name, symbol, or paste Base58 mint address…" autocomplete="off" spellcheck="false">
-        <div class="cat-chips" id="token-cat-chips">
-          <button type="button" class="chip is-active" data-tok-cat="all">All</button>
-          <button type="button" class="chip" data-tok-cat="crypto">Crypto</button>
-          <button type="button" class="chip" data-tok-cat="xstock">xStocks 24/7</button>
-          <button type="button" class="chip" data-tok-cat="stable">Stablecoins</button>
-        </div>
-        <div id="token-modal-list" class="symbol-modal-list"></div>
-      </div>
-    </div>
-  </div>
-
   <!-- Quick Price Alert Modal -->
   <div id="alert-modal" class="atlas-modal-backdrop" hidden>
-    <div class="atlas-modal" role="dialog" aria-modal="true" aria-labelledby="alert-modal-title">
+    <div class="atlas-modal" role="dialog" aria-modal="true" aria-label="Quick Price Alert">
       <div class="atlas-modal-head">
-        <h2 id="alert-modal-title" class="atlas-modal-title">Quick Price Alert</h2>
+        <h2 class="atlas-modal-title">Quick Price Alert</h2>
         <button type="button" class="atlas-modal-close" data-close-modal="alert-modal" aria-label="Close">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
           </svg>
         </button>
       </div>
-      <form id="trade-alert-form">
+      <form id="chart-alert-form">
         <div class="atlas-modal-body">
           <div class="atlas-field">
-            <label for="trade-alert-sym" class="atlas-label">Symbol</label>
-            <select id="trade-alert-sym" class="atlas-select"></select>
+            <label for="chart-alert-sym" class="atlas-label">Symbol</label>
+            <select id="chart-alert-sym" class="atlas-select"></select>
           </div>
           <div class="atlas-field">
-            <label for="trade-alert-dir" class="atlas-label">Condition</label>
-            <select id="trade-alert-dir" class="atlas-select">
-              <option value="above">Price ≥ Target</option>
-              <option value="below">Price ≤ Target</option>
+            <label for="chart-alert-dir" class="atlas-label">Condition</label>
+            <select id="chart-alert-dir" class="atlas-select">
+              <option value="above">Price &ge; Target</option>
+              <option value="below">Price &le; Target</option>
             </select>
           </div>
           <div class="atlas-field">
-            <label for="trade-alert-target" class="atlas-label">Target Price</label>
-            <input id="trade-alert-target" class="atlas-input atlas-input-mono" type="number" step="any" required>
+            <label for="chart-alert-target" class="atlas-label">Target Price</label>
+            <input id="chart-alert-target" class="atlas-input atlas-input-mono" type="number" step="any" required>
           </div>
           <div class="atlas-field">
-            <label for="trade-alert-ccy" class="atlas-label">Currency</label>
-            <select id="trade-alert-ccy" class="atlas-select">
+            <label for="chart-alert-ccy" class="atlas-label">Currency</label>
+            <select id="chart-alert-ccy" class="atlas-select">
               <option value="USD">USD</option>
               <option value="EUR">EUR</option>
             </select>
           </div>
-          <div id="trade-alert-msg" class="muted-xs"></div>
+          <div id="chart-alert-msg" class="muted-xs"></div>
         </div>
         <div class="atlas-modal-foot">
           <button type="button" class="atlas-btn atlas-btn-ghost" data-close-modal="alert-modal">Cancel</button>

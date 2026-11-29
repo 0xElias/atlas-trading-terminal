@@ -86,83 +86,6 @@ function perfCell(val) {
   return `<span class="badge ${val > 0 ? 'badge-pos' : val < 0 ? 'badge-neg' : 'badge-neu'} ${cls}">${val > 0 ? '+' : ''}${pct(val)}</span>`;
 }
 
-function programLabel(prog) {
-  if (prog === 'native') return '<span class="badge badge-info">Native SOL</span>';
-  if (prog === 'token-2022') return '<span class="badge badge-warn">Token-2022</span>';
-  return '<span class="badge badge-neu">SPL</span>';
-}
-
-function renderSolanaWalletBody() {
-  const w = window.AtlasWallet?.getState?.() || { connected: false, mode: 'disconnected', balances: [] };
-  if (!w.connected || !w.address) {
-    return `
-      <div class="port-wallet-empty">
-        <p>Connect Phantom, Solflare, Backpack, or Jupiter via Wallet Standard, or track any Base58 Solana public address in Watch-Only mode to inspect live SOL, SPL, and Token-2022 holdings.</p>
-        <div class="port-wallet-actions">
-          <button type="button" class="atlas-btn atlas-btn-primary" data-x="connect-wallet">Connect Solana Wallet</button>
-          <a class="trade-jump" href="/trade">Open Trade Desk ↗</a>
-        </div>
-      </div>
-    `;
-  }
-
-  const isWatch = w.mode === 'watch';
-  const shortAddr = window.AtlasWallet?.shortAddress?.(w.address) || w.address;
-  const modeBadge = isWatch
-    ? '<span class="badge badge-info">Watch-Only</span>'
-    : `<span class="badge badge-pos">${esc(w.walletName || 'Connected')}</span>`;
-  const totalStr = w.loadingBalances
-    ? 'Loading…'
-    : (typeof w.totalUsd === 'number' ? moneyUsd(w.totalUsd) : 'N/A');
-  const balances = Array.isArray(w.balances) ? w.balances : [];
-  const rowsHtml = balances.length
-    ? table(
-      ['Token', 'Program', 'Balance', 'Price (USD)', 'Value (USD)', '24h', 'Action'],
-      balances.map(b => {
-        const sym = b.symbol || (b.mint ? b.mint.slice(0, 6) : 'TOKEN');
-        const tradeHref = sym === 'USDC' ? '/trade' : `/trade?symbol=${encodeURIComponent(sym)}`;
-        const tradeText = sym === 'USDC' ? 'Trade Desk ↗' : `Trade ${esc(sym)} ↗`;
-        return [
-          `<strong>${esc(sym)}</strong>${b.name ? ` <small class="muted">${esc(b.name)}</small>` : ''}`,
-          programLabel(b.program),
-          esc(new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(Number(b.ui_amount || 0))),
-          moneyUsd(b.usd_price),
-          moneyUsd(b.usd_value),
-          typeof b.change_24h === 'number' ? signed(b.change_24h, pct) : '<span class="muted">—</span>',
-          `<a class="trade-jump" href="${tradeHref}">${tradeText}</a>`
-        ];
-      })
-    )
-    : `<p class="muted">${w.loadingBalances ? 'Fetching on-chain SOL, SPL & Token-2022 balances…' : 'No non-zero SPL or Token-2022 balances detected.'}</p>`;
-
-  return `
-    <div class="port-wallet-head-meta">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <span class="atlas-num" title="${esc(w.address)}" style="font-weight:600;">${esc(shortAddr)}</span>
-        ${modeBadge}
-        <small class="muted">${w.balanceSource ? `Source: ${esc(w.balanceSource)}` : 'Solana Mainnet'}</small>
-      </div>
-      <div class="port-wallet-actions">
-        <button type="button" data-x="wallet-refresh"${w.loadingBalances ? ' disabled' : ''}>${w.loadingBalances ? 'Syncing…' : 'Refresh Balances'}</button>
-        <button type="button" data-x="connect-wallet">Switch / Manage</button>
-        <a class="trade-jump" href="/trade">Trade Desk ↗</a>
-      </div>
-    </div>
-    ${tiles([
-      ['Solana Equity (USD)', totalStr, isWatch ? 'Watch-Only address' : 'Live Jupiter Price v3'],
-      ['Detected Assets', String(balances.length), 'SOL / SPL / Token-2022'],
-      ['Execution Mode', isWatch ? 'Read-Only' : 'Signing Ready', isWatch ? 'Connect extension to sign' : 'Local browser signing']
-    ])}
-    ${w.error ? fail(w.error) : ''}
-    <div style="margin-top:12px;">${rowsHtml}</div>
-  `;
-}
-
-function updateSolanaWalletPanel() {
-  const host = $('port-solana-wallet-body');
-  if (host) host.innerHTML = renderSolanaWalletBody();
-}
-
 async function renderExtension(current) {
   if (current === 'PORT') {
     const a = await api('portfolio');
@@ -178,17 +101,12 @@ async function renderExtension(current) {
       }).join('') + '</div>');
     }
 
-    const solanaPanel = `<section class="panel" id="port-solana-wallet-panel"><h2>CONNECTED SOLANA WALLET · ON-CHAIN BALANCES</h2><div id="port-solana-wallet-body">${renderSolanaWalletBody()}</div></section>`;
-
     return extensionRefresh
-      + `<div class="port-grid">`
       + panel('EUR PORTFOLIO TRACKER', a.holdings.length ? tiles([
         ['Total Cost Basis', money(a.cost_eur), 'Manual entries'],
         ['Market Value · Delayed', money(a.value_eur), a.complete ? 'All holdings valued' : 'At least one quote missing'],
         ['Unrealized P&L', signed(a.gain_eur, money), signed(a.gain_pct, pct)]
       ]) : '<p class="muted">No EUR positions recorded yet. Add your holdings below.</p>')
-      + solanaPanel
-      + `</div>`
       + allocPanel
       + panel(edit ? 'EDIT EUR POSITION' : 'ADD EUR POSITION', form + '<p class="muted">Supports Equities, ETFs, Crypto, and Commodities.</p>')
       + panel('HOLDINGS · DELAYED QUOTES', a.holdings.length ? table(
@@ -291,13 +209,6 @@ async function renderExtension(current) {
 }
 
 function attachExtensions() {
-  if (window.AtlasWallet?.subscribe) {
-    window.AtlasWallet.subscribe(updateSolanaWalletPanel);
-  } else {
-    window.addEventListener('atlas:wallet-changed', updateSolanaWalletPanel);
-    window.addEventListener('atlas:balances-updated', updateSolanaWalletPanel);
-  }
-
   for (const event of ['input', 'change']) {
     $('main').addEventListener(event, e => { if (e.target.closest('.xform')) extensionDirty = true; });
   }
@@ -364,12 +275,6 @@ function attachExtensions() {
     const id = Number(b.dataset.id);
     try {
       switch (b.dataset.x) {
-        case 'connect-wallet':
-          window.AtlasWallet?.openModal?.();
-          return;
-        case 'wallet-refresh':
-          await window.AtlasWallet?.refreshBalances?.();
-          return;
         case 'refresh': extensionDirty = false; break;
         case 'edit-holding': holdingEdit = id; break;
         case 'cancel-edit': holdingEdit = null; extensionDirty = false; break;

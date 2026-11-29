@@ -95,12 +95,17 @@
       const fngEl = document.getElementById('kpi-fng');
       const fngLbl = document.getElementById('kpi-fng-label');
       const dotEl = document.getElementById('kpi-dot');
+      const venuesEl = document.getElementById('landing-venues-label');
+
+      if (venuesEl && typeof data.active_venues === 'number' && data.active_venues > 0) {
+        venuesEl.textContent = `Multi-Exchange · ${data.active_venues} Venues Live`;
+      }
 
       if (prodEl && data.unique_products != null) {
-        prodEl.textContent = Number(data.unique_products).toLocaleString('de-DE');
+        prodEl.textContent = Number(data.unique_products).toLocaleString('en-US');
       }
       if (mktsEl && data.tradeable_markets != null) {
-        mktsEl.textContent = Number(data.tradeable_markets).toLocaleString('de-DE');
+        mktsEl.textContent = Number(data.tradeable_markets).toLocaleString('en-US');
       }
       if (mcapEl && data.crypto_market_cap_usd != null) {
         mcapEl.textContent = formatCompactUsd(data.crypto_market_cap_usd);

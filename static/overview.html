@@ -7,8 +7,6 @@
   <title>Atlas Terminal 3.0 — Overview</title>
   <link rel="stylesheet" href="/static/atlas-shell.css">
   <link rel="stylesheet" href="/static/overview.css">
-  <script defer src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
-  <script defer src="/static/atlas-wallet.js"></script>
   <script defer src="/static/atlas-shell.js"></script>
   <script defer src="/static/overview.js"></script>
 </head>
@@ -19,7 +17,7 @@
     <header class="ov-page-head">
       <div>
         <h1 class="ov-page-title">Institutional Overview</h1>
-        <p class="ov-page-sub">Crypto perpetuals, 24/7 Solana xStocks, global macro benchmarks, and live on-chain equity.</p>
+        <p class="ov-page-sub">Crypto perpetuals, 24/7 tokenized xStocks, global macro benchmarks, and quantitative signals.</p>
       </div>
       <div class="ov-page-actions">
         <span id="ov-last-updated" class="ov-updated atlas-num">Syncing…</span>
@@ -32,6 +30,17 @@
         </button>
       </div>
     </header>
+
+    <!-- Connected Data Venues Strip -->
+    <section class="ov-venues-bar" aria-label="Connected Data Venues">
+      <div class="ov-venues-head">
+        <span class="ov-venues-title">Data Venues</span>
+        <span id="ov-venues-badge" class="atlas-badge">—/— Live</span>
+      </div>
+      <div id="ov-venues-pills" class="ov-venues-pills">
+        <span class="ov-venue-pill is-idle"><span class="ov-venue-dot"></span><span>Connecting venues…</span></span>
+      </div>
+    </section>
 
     <!-- Executive KPI Strip -->
     <section class="ov-kpi-grid" aria-label="Executive Telemetry">
@@ -48,20 +57,15 @@
       </article>
 
       <article class="atlas-card ov-kpi-card">
-        <div class="ov-kpi-label">Active Markets</div>
+        <div class="ov-kpi-label">Tracked Markets</div>
         <div id="ov-kpi-markets" class="ov-kpi-val atlas-num">—</div>
         <div id="ov-kpi-markets-sub" class="ov-kpi-sub">Perps, xStocks &amp; TradFi</div>
       </article>
 
-      <article class="atlas-card ov-kpi-card ov-kpi-wallet" id="ov-kpi-wallet-card">
-        <div class="ov-kpi-label-row">
-          <span class="ov-kpi-label">Solana Wallet Equity</span>
-          <span id="ov-kpi-wallet-badge" class="atlas-badge">Disconnected</span>
-        </div>
-        <div id="ov-kpi-wallet" class="ov-kpi-val atlas-num">Not Connected</div>
-        <div id="ov-kpi-wallet-sub" class="ov-kpi-sub">
-          <button type="button" id="ov-kpi-connect-btn" class="ov-inline-action">Connect wallet or watch address →</button>
-        </div>
+      <article class="atlas-card ov-kpi-card">
+        <div class="ov-kpi-label">US 10Y–2Y Spread</div>
+        <div id="ov-kpi-spread" class="ov-kpi-val atlas-num">—</div>
+        <div id="ov-kpi-spread-sub" class="ov-kpi-sub">US Treasury yield curve</div>
       </article>
     </section>
 
@@ -103,38 +107,42 @@
         </section>
       </div>
 
-      <!-- Right 32%: Wallet, Signals, Macro -->
+      <!-- Right 32%: Signals, Options, DeFi Liquidity, Macro Benchmarks -->
       <aside class="ov-col-side">
-        <!-- Solana Wallet Card -->
-        <section class="atlas-card" id="ov-wallet-card" aria-label="Solana Wallet">
-          <div class="atlas-card-head">
-            <h2 class="atlas-card-title">Solana Wallet</h2>
-            <span id="ov-wallet-mode-badge" class="atlas-badge">Non-Custodial</span>
-          </div>
-          <div class="atlas-card-body" id="ov-wallet-body">
-            <div class="ov-wallet-empty">
-              <p class="ov-wallet-desc">Connect Phantom, Solflare, Backpack, or Jupiter via Wallet Standard, or watch any Base58 Solana address.</p>
-              <button type="button" id="ov-card-connect-btn" class="atlas-btn atlas-btn-primary" style="width:100%;">Connect Solana Wallet</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Quantitative Signals -->
         <section class="atlas-card" id="ov-signals-card" aria-label="Active Quantitative Signals">
           <div class="atlas-card-head">
             <h2 class="atlas-card-title">Quantitative Signals</h2>
             <span id="ov-signals-count" class="atlas-badge">0</span>
           </div>
           <div class="atlas-card-body ov-signals-list" id="ov-signals-list">
-            <div class="ov-empty-inline">Evaluating microstructure &amp; funding spreads…</div>
+            <div class="ov-empty-inline">Evaluating multi-venue microstructure &amp; funding spreads…</div>
           </div>
         </section>
 
-        <!-- Macro Benchmarks -->
+        <section class="atlas-card" id="ov-options-card" aria-label="Deribit Volatility and Options">
+          <div class="atlas-card-head">
+            <h2 class="atlas-card-title">Deribit Volatility &amp; Options</h2>
+            <span id="ov-options-oi-badge" class="atlas-badge">Options</span>
+          </div>
+          <div class="atlas-card-body" id="ov-options-body">
+            <div class="ov-empty-inline">Loading Deribit DVOL &amp; options OI…</div>
+          </div>
+        </section>
+
+        <section class="atlas-card" id="ov-defi-card" aria-label="Stablecoin and DeFi Liquidity">
+          <div class="atlas-card-head">
+            <h2 class="atlas-card-title">Stablecoin &amp; DeFi Liquidity</h2>
+            <span class="atlas-badge">DeFiLlama</span>
+          </div>
+          <div class="atlas-card-body" id="ov-defi-body">
+            <div class="ov-empty-inline">Loading stablecoin supply &amp; TVL…</div>
+          </div>
+        </section>
+
         <section class="atlas-card" id="ov-macro-card" aria-label="Macro Benchmarks">
           <div class="atlas-card-head">
             <h2 class="atlas-card-title">Macro Benchmarks</h2>
-            <a href="/terminal?view=ECO" class="ov-head-link">Open Desk →</a>
+            <a href="/terminal?tab=ECO" class="ov-head-link">Open Desk →</a>
           </div>
           <div class="atlas-card-body ov-macro-grid" id="ov-macro-grid">
             <div class="ov-empty-inline">Loading FRED &amp; global benchmarks…</div>
@@ -145,18 +153,18 @@
 
     <!-- Footer Workspace Cards -->
     <section class="ov-workspaces-grid" aria-label="Workspaces">
-      <a href="/trade" class="atlas-card ov-ws-card">
+      <a href="/charts" class="atlas-card ov-ws-card">
         <div class="ov-ws-top">
           <span class="ov-ws-icon">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
               <polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/>
             </svg>
           </span>
-          <span class="atlas-badge atlas-badge-info">Jupiter Ultra v1</span>
+          <span class="atlas-badge atlas-badge-info">Lightweight Charts v5</span>
         </div>
-        <h3 class="ov-ws-title">Pro Trade &amp; Solana Execution</h3>
-        <p class="ov-ws-desc">Multi-pane Spot &amp; Perp CVD charts, Open Interest candles, and non-custodial SPL &amp; xStock swaps.</p>
-        <span class="ov-ws-cta">Open Trade Desk →</span>
+        <h3 class="ov-ws-title">Multi-Pane Market Charts</h3>
+        <p class="ov-ws-desc">Synchronized Spot &amp; Perp CVD panes, Open Interest candles, 8h funding rates, and xStock basis.</p>
+        <span class="ov-ws-cta">Open Charts →</span>
       </a>
 
       <a href="/terminal" class="atlas-card ov-ws-card">

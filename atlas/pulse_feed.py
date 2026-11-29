@@ -1,7 +1,7 @@
 """Feed builder and ticker detail aggregator for Atlas Pulse with Crypto & xStocks integration."""
 
-from datetime import date, datetime
 import re
+from datetime import date, datetime
 
 import pandas as pd
 
@@ -370,11 +370,11 @@ def _trade_symbol_for(sym: str, inst_type: str) -> str:
         return s
     if inst_type == 'Krypto':
         return s.replace('-USD', 'USDT')
-    return 'SOLUSDT'
+    return sym
 
 
-def _build_crypto_pulse_card(crypto_service, jupiter_client, db):
-    """Build Crypto & xStocks Pulse summary card when crypto/jupiter services are passed."""
+def _build_crypto_pulse_card(crypto_service, jupiter_client, db, exchange_agg=None):
+    """Build Crypto & xStocks Pulse summary card when crypto/jupiter/exchange services are passed."""
     ov = {}
     perps = []
     xstocks = []
@@ -392,6 +392,29 @@ def _build_crypto_pulse_card(crypto_service, jupiter_client, db):
             xstocks = jupiter_client.get_registry_with_prices(db, category='xstock')[:8]
         except Exception:
             xstocks = []
+
+    deribit = None
+    defi = None
+    exchange_summary = None
+    venues_active = None
+    if exchange_agg is not None:
+        try:
+            deribit = exchange_agg.get_deribit_overview()
+        except Exception:
+            deribit = None
+        try:
+            defi = exchange_agg.get_defi_liquidity()
+        except Exception:
+            defi = None
+        try:
+            exchange_summary = (exchange_agg.get_aggregated_markets() or {}).get('summary')
+        except Exception:
+            exchange_summary = None
+        try:
+            venues_active = (exchange_agg.get_venue_status() or {}).get('active_count')
+        except Exception:
+            venues_active = None
+
     return {
         'id': 'crypto-jupiter-pulse',
         'type': 'crypto_pulse',
@@ -400,6 +423,10 @@ def _build_crypto_pulse_card(crypto_service, jupiter_client, db):
         'global': ov,
         'perps': perps,
         'xstocks': xstocks,
+        'deribit': deribit,
+        'defi': defi,
+        'exchange_summary': exchange_summary,
+        'venues_active': venues_active,
     }
 
 
@@ -410,6 +437,7 @@ def build_feed(
     category='for-you',
     crypto_service=None,
     jupiter_client=None,
+    exchange_agg=None,
 ) -> dict:
     """Assemble the complete Atlas Pulse feed payload for the requested category."""
     live_map = live_map or {}
@@ -589,11 +617,11 @@ def build_feed(
     elif category == 'calendar':
         cards = [calendar_card]
     elif category == 'crypto':
-        crypto_card = _build_crypto_pulse_card(crypto_service, jupiter_client, db)
+        crypto_card = _build_crypto_pulse_card(crypto_service, jupiter_client, db, exchange_agg=exchange_agg)
         crypto_tickers = [c for c in ticker_cards if c['instrument_type'] == 'Krypto']
         cards = [crypto_card] + crypto_tickers
     elif category == 'xstocks':
-        xstock_card = _build_crypto_pulse_card(crypto_service, jupiter_client, db)
+        xstock_card = _build_crypto_pulse_card(crypto_service, jupiter_client, db, exchange_agg=exchange_agg)
         xstock_tickers = [c for c in ticker_cards if c.get('jupiter_symbol') and str(c['jupiter_symbol']).endswith('x')]
         cards = [xstock_card] + xstock_tickers
     else:

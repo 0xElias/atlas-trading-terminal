@@ -41,6 +41,80 @@
   color: var(--text-muted);
 }
 
+/* Connected Data Venues Strip */
+.ov-venues-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex-wrap: wrap;
+}
+
+.ov-venues-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ov-venues-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.ov-venues-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 1;
+}
+
+.ov-venue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.ov-venue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ov-venue-pill.is-ok .ov-venue-dot {
+  background: var(--pos);
+}
+
+.ov-venue-pill.is-degraded .ov-venue-dot {
+  background: var(--warn);
+}
+
+.ov-venue-pill.is-error .ov-venue-dot {
+  background: var(--neg);
+}
+
+.ov-venue-pill.is-idle .ov-venue-dot {
+  background: var(--text-muted);
+}
+
 /* Executive KPI Strip */
 .ov-kpi-grid {
   display: grid;
@@ -52,13 +126,6 @@
   padding: 14px 16px;
   gap: 6px;
   justify-content: space-between;
-}
-
-.ov-kpi-label-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .ov-kpi-label {
@@ -80,21 +147,6 @@
 .ov-kpi-sub {
   font-size: 12px;
   color: var(--text-secondary);
-}
-
-.ov-inline-action {
-  background: none;
-  border: none;
-  padding: 0;
-  color: var(--info);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-}
-
-.ov-inline-action:hover {
-  text-decoration: underline;
 }
 
 /* Main 68% / 32% Workspace Grid */
@@ -156,8 +208,47 @@
 }
 
 .ov-table-scroll {
-  max-height: 660px;
+  max-height: 880px;
   overflow-y: auto;
+}
+
+.ov-sym-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.ov-pill-xs {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.ov-pill-xs.is-pos {
+  color: var(--pos);
+  background: var(--pos-soft);
+  border-color: rgba(34, 197, 94, 0.25);
+}
+
+.ov-pill-xs.is-neg {
+  color: var(--neg);
+  background: var(--neg-soft);
+  border-color: rgba(239, 68, 68, 0.25);
+}
+
+.ov-funding-sub {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--info);
 }
 
 .ov-sym-cell {
@@ -219,74 +310,6 @@
   text-align: center;
   padding: 28px 16px !important;
   color: var(--text-muted);
-}
-
-/* Right Column: Wallet Card */
-.ov-wallet-empty {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ov-wallet-desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.ov-wallet-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.ov-wallet-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-}
-
-.ov-wallet-holdings {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ov-holding-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 10px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
-.ov-holding-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.ov-holding-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.ov-wallet-foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 /* Right Column: Signals */
@@ -391,6 +414,108 @@
   font-size: 12px;
   color: var(--text-muted);
   padding: 6px 0;
+}
+
+/* Deribit Options & DeFi Liquidity Cards */
+.ov-mini-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ov-mini-tile {
+  padding: 9px 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ov-mini-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.ov-mini-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+}
+
+.ov-mini-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ov-share-section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ov-share-head {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.ov-share-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ov-share-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ov-share-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.ov-share-name {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ov-share-nums {
+  color: var(--text-secondary);
+}
+
+.ov-share-track {
+  width: 100%;
+  height: 4px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.ov-share-fill {
+  height: 100%;
+  background: var(--text-secondary);
+  border-radius: 999px;
+}
+
+.ov-share-fill.is-accent {
+  background: var(--info);
 }
 
 /* Footer Workspace Cards */

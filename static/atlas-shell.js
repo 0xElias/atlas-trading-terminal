@@ -9,9 +9,9 @@
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
     },
     {
-      id: 'trade',
-      label: 'Trade',
-      href: '/trade',
+      id: 'charts',
+      label: 'Charts',
+      href: '/charts',
       icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="15 7 21 7 21 13"/></svg>',
     },
     {
@@ -120,7 +120,7 @@
         </div>
 
         <div class="atlas-topbar-right">
-          <button type="button" id="atlas-search-btn" class="atlas-search-trigger" title="Search Markets &amp; Tokens (Cmd+K)">
+          <button type="button" id="atlas-search-btn" class="atlas-search-trigger" title="Search Markets (Cmd+K)">
             <span class="atlas-search-trigger-left">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/>
@@ -139,21 +139,7 @@
             <span id="atlas-berlin-clock" class="atlas-clock">--:--:-- BER</span>
           </div>
 
-          <div id="atlas-wallet-wrap" class="atlas-wallet-wrap">
-            <button type="button" id="atlas-wallet-btn" class="atlas-wallet-btn">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="2" y="5" width="20" height="14" rx="2"/><path d="M16 12h4"/>
-              </svg>
-              <span>Connect Wallet</span>
-            </button>
-          </div>
-
-          <button type="button" id="atlas-settings-btn" class="atlas-icon-btn" title="Jupiter &amp; RPC Settings" aria-label="Settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-          </button>
+          <a href="/docs" target="_blank" rel="noopener" class="atlas-btn atlas-btn-sm" title="OpenAPI Documentation">API</a>
         </div>
       </header>
     `;
@@ -197,7 +183,7 @@
     backdrop.className = 'atlas-modal-backdrop';
     backdrop.hidden = true;
     backdrop.innerHTML = `
-      <div id="atlas-cmd-modal" class="atlas-modal atlas-cmd-modal" role="dialog" aria-modal="true" aria-label="Search Markets and Tokens">
+      <div id="atlas-cmd-modal" class="atlas-modal atlas-cmd-modal" role="dialog" aria-modal="true" aria-label="Search Markets">
         <div class="atlas-cmd-input-wrap">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.2" y2="16.2"/>
@@ -206,7 +192,7 @@
             type="text"
             id="atlas-cmd-input"
             class="atlas-cmd-input"
-            placeholder="Search Crypto Perps, xStocks, Equities, Macro, or Solana mints…"
+            placeholder="Search Crypto Perps, xStocks, Equities, or Macro…"
             autocomplete="off"
             spellcheck="false"
           />
@@ -280,11 +266,12 @@
           price: p.price,
           changePct: p.change_24h_pct,
           mint: p.jupiter_mint || null,
-          href: `/trade?symbol=${encodeURIComponent(p.symbol)}`,
+          href: `/charts?symbol=${encodeURIComponent(p.symbol)}`,
         });
       }
 
       for (const t of regRes.tokens || []) {
+        if (t.category === 'stable') continue;
         const isX = t.category === 'xstock';
         const key = `tok:${t.symbol}:${t.mint || ''}`;
         if (seen.has(key)) continue;
@@ -297,7 +284,7 @@
           price: t.usd_price,
           changePct: t.change_24h,
           mint: t.mint || null,
-          href: `/trade?symbol=${encodeURIComponent(t.symbol)}`,
+          href: `/charts?symbol=${encodeURIComponent(t.symbol)}`,
         });
       }
 
@@ -341,16 +328,16 @@
         const existingSymbols = new Set(searchStaticItems.map(i => `${i.symbol}:${i.mint || ''}`));
         searchRemoteItems = (data.tokens || [])
           .filter(t => t && t.symbol && !existingSymbols.has(`${t.symbol}:${t.mint || ''}`))
-          .slice(0, 12)
+          .slice(0, 10)
           .map(t => ({
             symbol: t.symbol,
             name: t.name || t.mint || t.symbol,
-            kind: 'JUPITER',
-            category: 'solana',
+            kind: t.category === 'xstock' ? 'xSTOCK' : 'SOLANA',
+            category: t.category === 'xstock' ? 'xstock' : 'solana',
             price: typeof t.usd_price === 'number' ? t.usd_price : null,
             changePct: null,
             mint: t.mint || null,
-            href: `/trade?symbol=${encodeURIComponent(t.symbol)}`,
+            href: `/charts?symbol=${encodeURIComponent(t.symbol)}`,
           }));
         const input = document.getElementById('atlas-cmd-input');
         if (input) renderSearchResults(input.value);
@@ -375,7 +362,6 @@
         )
       : combined;
 
-    // Prioritize exact prefix matches when searching
     if (q) {
       matched.sort((a, b) => {
         const aExact = a.symbol.toLowerCase() === q ? 0 : a.symbol.toLowerCase().startsWith(q) ? 1 : 2;
@@ -394,7 +380,7 @@
     }
 
     if (!searchFiltered.length) {
-      listEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12.5px;">No matching markets or Solana tokens found.</div>`;
+      listEl.innerHTML = `<div style="padding:20px;text-align:center;color:var(--text-muted);font-size:12.5px;">No matching markets found.</div>`;
       return;
     }
 
@@ -405,7 +391,7 @@
         ? 'atlas-badge-info'
         : it.kind === 'xSTOCK'
           ? 'atlas-badge-warn'
-          : it.kind === 'SOLANA' || it.kind === 'JUPITER'
+          : it.kind === 'SOLANA'
             ? 'atlas-badge-pos'
             : '';
       return `
@@ -447,8 +433,7 @@
     closeSearch();
     if (typeof onSearchSelectCb === 'function') {
       const handled = onSearchSelectCb(item);
-      if (handled === true) return;
-      if (handled === undefined) return;
+      if (handled === true || handled === undefined) return;
     }
     window.location.href = item.href;
   }
@@ -470,127 +455,6 @@
     if (backdrop) backdrop.hidden = true;
   }
 
-  // =========================================================================
-  // Settings Modal (GET/POST /api/jupiter/settings)
-  // =========================================================================
-  function ensureSettingsModalDom() {
-    if (document.getElementById('atlas-settings-backdrop')) return;
-    const backdrop = document.createElement('div');
-    backdrop.id = 'atlas-settings-backdrop';
-    backdrop.className = 'atlas-modal-backdrop';
-    backdrop.hidden = true;
-    backdrop.innerHTML = `
-      <div id="atlas-settings-modal" class="atlas-modal" role="dialog" aria-modal="true" aria-labelledby="atlas-settings-title">
-        <div class="atlas-modal-head">
-          <h2 id="atlas-settings-title" class="atlas-modal-title">Execution &amp; RPC Settings</h2>
-          <button type="button" id="atlas-settings-close" class="atlas-modal-close" aria-label="Close">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-            </svg>
-          </button>
-        </div>
-        <form id="atlas-settings-form">
-          <div class="atlas-modal-body">
-            <div class="atlas-field">
-              <label for="atlas-set-jup-key" class="atlas-label">Jupiter Ultra API Key (optional)</label>
-              <input
-                type="password"
-                id="atlas-set-jup-key"
-                class="atlas-input atlas-input-mono"
-                placeholder="Leave blank to use Lite / public fallback"
-                autocomplete="off"
-              />
-              <span id="atlas-set-jup-status" style="font-size:11px;color:var(--text-muted);">Checking current key…</span>
-            </div>
-            <div class="atlas-field">
-              <label for="atlas-set-rpc-url" class="atlas-label">Solana Mainnet RPC Endpoint</label>
-              <input
-                type="url"
-                id="atlas-set-rpc-url"
-                class="atlas-input atlas-input-mono"
-                placeholder="https://api.mainnet-beta.solana.com"
-                autocomplete="off"
-              />
-              <span style="font-size:11px;color:var(--text-muted);">Used for primary SPL &amp; Token-2022 balance lookups with automatic Jupiter Ultra fallback.</span>
-            </div>
-          </div>
-          <div class="atlas-modal-foot">
-            <button type="button" id="atlas-settings-cancel" class="atlas-btn atlas-btn-ghost">Cancel</button>
-            <button type="submit" id="atlas-settings-save" class="atlas-btn atlas-btn-primary">Save Settings</button>
-          </div>
-        </form>
-      </div>
-    `;
-    document.body.appendChild(backdrop);
-
-    backdrop.addEventListener('click', e => {
-      if (e.target === backdrop) closeSettings();
-    });
-    document.getElementById('atlas-settings-close').addEventListener('click', closeSettings);
-    document.getElementById('atlas-settings-cancel').addEventListener('click', closeSettings);
-    document.getElementById('atlas-settings-form').addEventListener('submit', async e => {
-      e.preventDefault();
-      const saveBtn = document.getElementById('atlas-settings-save');
-      const keyInput = document.getElementById('atlas-set-jup-key');
-      const rpcInput = document.getElementById('atlas-set-rpc-url');
-      saveBtn.disabled = true;
-      try {
-        const resp = await fetch('/api/jupiter/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jupiter_api_key: keyInput.value.trim(),
-            solana_rpc_url: rpcInput.value.trim() || 'https://api.mainnet-beta.solana.com',
-          }),
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const res = await resp.json();
-        toast(res.has_api_key ? 'Jupiter & RPC settings saved' : 'RPC settings saved', 'pos');
-        closeSettings();
-        if (window.AtlasWallet?.getState?.().connected) {
-          window.AtlasWallet.refreshBalances();
-        }
-      } catch (err) {
-        toast(`Failed to save settings: ${err.message}`, 'neg');
-      } finally {
-        saveBtn.disabled = false;
-      }
-    });
-  }
-
-  async function openSettings() {
-    ensureSettingsModalDom();
-    const backdrop = document.getElementById('atlas-settings-backdrop');
-    const statusEl = document.getElementById('atlas-set-jup-status');
-    const keyInput = document.getElementById('atlas-set-jup-key');
-    const rpcInput = document.getElementById('atlas-set-rpc-url');
-
-    backdrop.hidden = false;
-    keyInput.value = '';
-    statusEl.textContent = 'Loading configuration…';
-
-    try {
-      const resp = await fetch('/api/jupiter/settings');
-      if (resp.ok) {
-        const data = await resp.json();
-        rpcInput.value = data.solana_rpc_url || 'https://api.mainnet-beta.solana.com';
-        statusEl.textContent = data.has_api_key
-          ? `Configured key: ${data.masked_api_key} (enter new key to replace, or leave blank to clear on save)`
-          : 'No API key configured (using automatic Lite fallback).';
-      }
-    } catch (_) {
-      statusEl.textContent = 'Unable to load current settings.';
-    }
-  }
-
-  function closeSettings() {
-    const backdrop = document.getElementById('atlas-settings-backdrop');
-    if (backdrop) backdrop.hidden = true;
-  }
-
-  // =========================================================================
-  // Initialization & Keyboard Shortcuts
-  // =========================================================================
   function bindShortcuts() {
     document.addEventListener('keydown', e => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -600,7 +464,6 @@
         else openSearch();
       } else if (e.key === 'Escape') {
         closeSearch();
-        closeSettings();
       }
     });
   }
@@ -613,7 +476,6 @@
       document.querySelectorAll('.atlas-nav-link').forEach(link => {
         link.classList.toggle('is-active', link.getAttribute('data-atlas-page') === activePage);
       });
-      window.AtlasWallet?.syncTriggerUi?.();
       return;
     }
 
@@ -629,12 +491,6 @@
     }
 
     document.getElementById('atlas-search-btn')?.addEventListener('click', () => openSearch());
-    document.getElementById('atlas-settings-btn')?.addEventListener('click', () => openSettings());
-    document.getElementById('atlas-wallet-btn')?.addEventListener('click', () => {
-      if (window.AtlasWallet) {
-        window.AtlasWallet.togglePopover();
-      }
-    });
 
     updateClock();
     clockTimer = setInterval(updateClock, 1000);
@@ -642,7 +498,6 @@
     statusTimer = setInterval(pollStatus, 30000);
 
     bindShortcuts();
-    window.AtlasWallet?.syncTriggerUi?.();
     initialized = true;
   }
 
@@ -651,8 +506,6 @@
     toast,
     openSearch,
     closeSearch,
-    openSettings,
-    closeSettings,
     setMarketStatus,
   };
 })();

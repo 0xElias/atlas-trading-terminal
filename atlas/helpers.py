@@ -1,6 +1,7 @@
 """Shared market-hours and time-series utilities used across Terminal, Pulse, and Signals."""
 
-from datetime import date, datetime, time as daytime
+from datetime import date, datetime
+from datetime import time as daytime
 from zoneinfo import ZoneInfo
 
 import pandas as pd

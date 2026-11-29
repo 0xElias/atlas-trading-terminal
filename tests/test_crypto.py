@@ -1,4 +1,5 @@
 import pytest
+from conftest import seed_series
 
 from atlas.crypto import (
     CryptoDataService,
@@ -8,7 +9,6 @@ from atlas.crypto import (
     _dedup_sorted,
 )
 from atlas.jupiter import TOKENS_BY_SYMBOL
-from conftest import seed_series
 
 
 def test_cvd_and_alignment_math():

@@ -1,24 +1,18 @@
-"""Deterministic quantitative trade signals built strictly from live and SQLite data."""
-
-import math
+"""Deterministic quantitative market signals built strictly from live and SQLite data."""
 
 from .helpers import price_series
-from .jupiter import TOKENS_BY_SYMBOL, USDC_MINT, resolve_trade_token
+from .jupiter import resolve_trade_token
 from .sources import number
 from .store import now
 
 
-def _pct_slope(values: list[float]) -> float | None:
-    if len(values) < 4:
-        return None
-    start = values[0]
-    end = values[-1]
-    if start == 0:
-        return None
-    return (end - start) / abs(start) * 100.0
-
-
-def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict | None = None) -> dict:
+def generate_signals(
+    db,
+    crypto_service,
+    jupiter_client,
+    active_perp_chart: dict | None = None,
+    exchange_agg=None,
+) -> dict:
     """Evaluate deterministic microstructure, funding, xStock basis, and macro/technical signals."""
     signals: list[dict] = []
 
@@ -56,13 +50,11 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'category': 'CVD Absorption',
                     'title': f'{sym}: Spot Absorption vs Perp Selling',
                     'rationale': (
-                        f'20-Bar Preis {px_chg:+.2f}%, Spot CVD +{spot_delta:,.0f} während Perp CVD {perp_delta:,.0f} abgibt.'
+                        f'20-bar price {px_chg:+.2f}%, Spot CVD +{spot_delta:,.0f} while Perp CVD sheds {perp_delta:,.0f}.'
                     ),
                     'metric_label': 'Spot CVD Δ',
                     'metric_value': f'+{spot_delta:,.0f}',
                     'severity': 'high',
-                    'jupiter_input_mint': USDC_MINT,
-                    'jupiter_output_mint': tok['mint'],
                     'timestamp': now(),
                 })
             elif px_chg >= 0.45 and spot_delta < 0 and perp_delta > 0:
@@ -73,15 +65,13 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'asset_class': 'Crypto Perp',
                     'direction': 'SHORT',
                     'category': 'Perp Divergence',
-                    'title': f'{sym}: Perp-Getriebener Anstieg ohne Spot-Flow',
+                    'title': f'{sym}: Perp-Driven Rally Without Spot Flow',
                     'rationale': (
-                        f'20-Bar Preis {px_chg:+.2f}%, Perp CVD +{perp_delta:,.0f} bei negativem Spot CVD ({spot_delta:,.0f}).'
+                        f'20-bar price {px_chg:+.2f}%, Perp CVD +{perp_delta:,.0f} on negative Spot CVD ({spot_delta:,.0f}).'
                     ),
                     'metric_label': 'Spot CVD Δ',
                     'metric_value': f'{spot_delta:,.0f}',
                     'severity': 'medium',
-                    'jupiter_input_mint': tok['mint'],
-                    'jupiter_output_mint': USDC_MINT,
                     'timestamp': now(),
                 })
 
@@ -96,15 +86,13 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'asset_class': 'Funding / OI',
                     'direction': 'SHORT',
                     'category': 'Long Crowding',
-                    'title': f'{sym}: Hohes Funding ({fr:+.4f}%) & OI +{oi_chg:.1f}%',
+                    'title': f'{sym}: Elevated Funding ({fr:+.4f}%) & OI +{oi_chg:.1f}%',
                     'rationale': (
-                        f'8h Funding {fr:+.4f}% ({fr * 3 * 365:.1f}% APR) bei steigendem Open Interest (+{oi_chg:.1f}%).'
+                        f'8h funding {fr:+.4f}% ({fr * 3 * 365:.1f}% APR) alongside rising Open Interest (+{oi_chg:.1f}%).'
                     ),
                     'metric_label': '8h Funding',
                     'metric_value': f'{fr:+.4f}%',
                     'severity': 'high',
-                    'jupiter_input_mint': tok['mint'],
-                    'jupiter_output_mint': USDC_MINT,
                     'timestamp': now(),
                 })
             elif fr is not None and fr <= -0.012 and oi_chg >= 1.5:
@@ -115,15 +103,13 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'asset_class': 'Funding / OI',
                     'direction': 'LONG',
                     'category': 'Short Squeeze',
-                    'title': f'{sym}: Negatives Funding ({fr:+.4f}%) & OI +{oi_chg:.1f}%',
+                    'title': f'{sym}: Negative Funding ({fr:+.4f}%) & OI +{oi_chg:.1f}%',
                     'rationale': (
-                        f'Shorts zahlen {abs(fr):.4f}% pro 8h bei steigendem Open Interest (+{oi_chg:.1f}%).'
+                        f'Shorts pay {abs(fr):.4f}% per 8h while Open Interest expands (+{oi_chg:.1f}%).'
                     ),
                     'metric_label': '8h Funding',
                     'metric_value': f'{fr:+.4f}%',
                     'severity': 'high',
-                    'jupiter_input_mint': USDC_MINT,
-                    'jupiter_output_mint': tok['mint'],
                     'timestamp': now(),
                 })
 
@@ -142,23 +128,105 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'id': f'mkt-fr-{sym}',
                     'symbol': sym,
                     'trade_symbol': tok['symbol'],
-                    'asset_class': 'Funding Extrem',
+                    'asset_class': 'Funding Extreme',
                     'direction': 'LONG' if is_neg else 'SHORT',
                     'category': 'Carry / Squeeze',
-                    'title': f'{sym}: Extremes 8h Funding ({fr:+.4f}%)',
+                    'title': f'{sym}: Extreme 8h Funding ({fr:+.4f}%)',
                     'rationale': (
-                        f'Annualisierte Funding-Rate liegt bei {fr * 3 * 365:+.1f}% p.a.; '
-                        f'24h Bewegung {p.get("change_24h_pct") or 0:+.2f}%.'
+                        f'Annualized funding rate stands at {fr * 3 * 365:+.1f}% APR; '
+                        f'24h move {p.get("change_24h_pct") or 0:+.2f}%.'
                     ),
                     'metric_label': 'APR Carry',
                     'metric_value': f'{fr * 3 * 365:+.1f}%',
                     'severity': 'medium',
-                    'jupiter_input_mint': USDC_MINT if is_neg else tok['mint'],
-                    'jupiter_output_mint': tok['mint'] if is_neg else USDC_MINT,
                     'timestamp': now(),
                 })
     except Exception:
         pass
+
+    # 2b. Multi-Exchange Funding Arbitrage, Coinbase Premium & Deribit DVOL
+    if exchange_agg is not None:
+        try:
+            agg_markets = (exchange_agg.get_aggregated_markets() or {}).get('markets') or []
+            for m in agg_markets:
+                sym = str(m.get('symbol') or '').upper()
+                if not sym:
+                    continue
+                tok = resolve_trade_token(sym)
+
+                spread = number(m.get('funding_spread_8h_pct'))
+                if spread is not None and spread >= 0.025:
+                    arb_apr = number(m.get('funding_arb_apr_pct'))
+                    if arb_apr is None:
+                        arb_apr = spread * 3.0 * 365.0
+                    long_v = m.get('best_long_venue') or 'Long Venue'
+                    short_v = m.get('best_short_venue') or 'Short Venue'
+                    signals.append({
+                        'id': f'arb-fr-{sym}',
+                        'symbol': sym,
+                        'trade_symbol': tok['symbol'],
+                        'asset_class': 'Cross-Exchange Arb',
+                        'direction': 'LONG',
+                        'category': 'Funding Arb',
+                        'title': f'{sym}: Funding Arb {arb_apr:.1f}% APR ({long_v} / {short_v})',
+                        'rationale': (
+                            f'8h funding spread {spread:.4f}% ({arb_apr:.1f}% APR): '
+                            f'Long {long_v} vs Short {short_v}.'
+                        ),
+                        'metric_label': 'Arb APR',
+                        'metric_value': f'{arb_apr:.1f}%',
+                        'severity': 'high' if arb_apr >= 40.0 else 'medium',
+                        'timestamp': now(),
+                    })
+
+                cb_prem = number(m.get('coinbase_premium_pct'))
+                if cb_prem is not None and abs(cb_prem) >= 0.08:
+                    is_pos = cb_prem > 0
+                    signals.append({
+                        'id': f'cb-prem-{sym}',
+                        'symbol': sym,
+                        'trade_symbol': tok['symbol'],
+                        'asset_class': 'Coinbase Spot',
+                        'direction': 'LONG' if is_pos else 'SHORT',
+                        'category': 'Coinbase Premium',
+                        'title': f'{sym}: Coinbase {"Premium" if is_pos else "Discount"} ({cb_prem:+.3f}%)',
+                        'rationale': (
+                            f'US spot {"demand premium" if is_pos else "selling discount"} '
+                            f'of {cb_prem:+.3f}% vs offshore perpetuals.'
+                        ),
+                        'metric_label': 'CB Premium',
+                        'metric_value': f'{cb_prem:+.3f}%',
+                        'severity': 'high' if abs(cb_prem) >= 0.25 else 'medium',
+                        'timestamp': now(),
+                    })
+        except Exception:
+            pass
+
+        try:
+            deribit = exchange_agg.get_deribit_overview() or {}
+            btc = deribit.get('btc') or {}
+            dvol = number(btc.get('dvol'))
+            if dvol is not None and dvol >= 60.0:
+                chg = number(btc.get('dvol_change_24h'))
+                chg_str = f' ({chg:+.2f} 24h)' if chg is not None else ''
+                pcr = number(btc.get('put_call_oi_ratio'))
+                pcr_str = f'; Put/Call OI {pcr:.2f}' if pcr is not None else ''
+                signals.append({
+                    'id': 'deribit-dvol-btc',
+                    'symbol': 'BTCUSDT',
+                    'trade_symbol': 'cbBTC',
+                    'asset_class': 'Deribit Options',
+                    'direction': 'SHORT',
+                    'category': 'Implied Volatility',
+                    'title': f'BTC DVOL Elevated ({dvol:.1f}) · High-Vol Regime',
+                    'rationale': f'Deribit 30d implied volatility index at {dvol:.1f}{chg_str}{pcr_str}.',
+                    'metric_label': 'BTC DVOL',
+                    'metric_value': f'{dvol:.1f}',
+                    'severity': 'high' if dvol >= 75.0 else 'medium',
+                    'timestamp': now(),
+                })
+        except Exception:
+            pass
 
     # 3. xStocks On-Chain vs TradFi Basis Arbitrage / Spread Signals
     try:
@@ -178,14 +246,12 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'category': 'On-Chain Basis',
                     'title': f'{x["symbol"]}: {"Discount" if is_discount else "Premium"} {basis:+.2f}% vs {x["underlying"]}',
                     'rationale': (
-                        f'On-Chain ${x["usd_price"]:.2f} vs {x["underlying"]} Close ${x["underlying_price"]:.2f} '
-                        f'(Stand {x.get("underlying_date") or "n. v."}).'
+                        f'On-chain ${x["usd_price"]:.2f} vs {x["underlying"]} close ${x["underlying_price"]:.2f} '
+                        f'(as of {x.get("underlying_date") or "n/a"}).'
                     ),
                     'metric_label': 'Basis',
                     'metric_value': f'{basis:+.2f}%',
                     'severity': 'high' if abs(basis) >= 1.0 else 'medium',
-                    'jupiter_input_mint': USDC_MINT if is_discount else x['mint'],
-                    'jupiter_output_mint': x['mint'] if is_discount else USDC_MINT,
                     'timestamp': now(),
                 })
     except Exception:
@@ -201,39 +267,33 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
             spread = number(dgs10[-1].get('value')) - number(dgs2[-1].get('value'))
             vix_val = number(vix_rows[-1].get('close')) if vix_rows else None
             if vix_val is not None and vix_val >= 25.0:
-                gldx = TOKENS_BY_SYMBOL['GLDX']
                 signals.append({
                     'id': 'macro-vix-elevated',
                     'symbol': '^VIX',
                     'trade_symbol': 'GLDx',
-                    'asset_class': 'Makro Regime',
+                    'asset_class': 'Macro Regime',
                     'direction': 'LONG',
-                    'category': 'Volatilität / Hedge',
-                    'title': f'VIX erhöht ({vix_val:.2f}) · Gold/Hedge Fokus',
-                    'rationale': f'CBOE VIX über 25 ({vix_val:.2f}), 2s10s Spread {spread:+.2f} Pp.',
+                    'category': 'Volatility / Hedge',
+                    'title': f'Elevated VIX ({vix_val:.2f}) · Gold & Hedge Focus',
+                    'rationale': f'CBOE VIX above 25 ({vix_val:.2f}), 2s10s curve spread {spread:+.2f} pp.',
                     'metric_label': 'VIX',
                     'metric_value': f'{vix_val:.2f}',
                     'severity': 'high',
-                    'jupiter_input_mint': USDC_MINT,
-                    'jupiter_output_mint': gldx['mint'],
                     'timestamp': now(),
                 })
             elif spread is not None and spread > 0 and vix_val is not None and vix_val < 18.0:
-                spyx = TOKENS_BY_SYMBOL['SPYX']
                 signals.append({
                     'id': 'macro-risk-on',
                     'symbol': 'SPY',
                     'trade_symbol': 'SPYx',
-                    'asset_class': 'Makro Regime',
+                    'asset_class': 'Macro Regime',
                     'direction': 'LONG',
                     'category': 'Risk-On Regime',
-                    'title': f'Steile Kurve (+{spread:.2f} Pp.) & ruhiger VIX ({vix_val:.1f})',
-                    'rationale': 'Positive 2s10s Zinskurve und niedriger VIX stützen Risiko-Assets.',
+                    'title': f'Positive Curve (+{spread:.2f} pp) & Calm VIX ({vix_val:.1f})',
+                    'rationale': 'Positive 2s10s yield curve and subdued volatility support risk assets.',
                     'metric_label': '2s10s',
-                    'metric_value': f'+{spread:.2f} Pp.',
+                    'metric_value': f'+{spread:.2f} pp',
                     'severity': 'low',
-                    'jupiter_input_mint': USDC_MINT,
-                    'jupiter_output_mint': spyx['mint'],
                     'timestamp': now(),
                 })
     except Exception:
@@ -245,7 +305,6 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
         fg = (ov or {}).get('fear_greed_value')
         if isinstance(fg, int):
             if fg <= 20:
-                cbbtc = TOKENS_BY_SYMBOL['CBBTC']
                 signals.append({
                     'id': 'crypto-fg-extreme-fear',
                     'symbol': 'BTCUSDT',
@@ -253,17 +312,14 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'asset_class': 'Crypto Sentiment',
                     'direction': 'LONG',
                     'category': 'Contrarian Fear',
-                    'title': f'Extreme Fear ({fg}/100) · BTC/SOL Akkumulationszone',
-                    'rationale': f'Alternative.me Fear & Greed Index bei {fg}/100 ({ov.get("fear_greed_label")}).',
+                    'title': f'Extreme Fear ({fg}/100) · BTC/SOL Accumulation Zone',
+                    'rationale': f'Alternative.me Fear & Greed Index at {fg}/100 ({ov.get("fear_greed_label")}).',
                     'metric_label': 'F&G Index',
                     'metric_value': f'{fg}/100',
                     'severity': 'medium',
-                    'jupiter_input_mint': USDC_MINT,
-                    'jupiter_output_mint': cbbtc['mint'],
                     'timestamp': now(),
                 })
             elif fg >= 80:
-                cbbtc = TOKENS_BY_SYMBOL['CBBTC']
                 signals.append({
                     'id': 'crypto-fg-extreme-greed',
                     'symbol': 'BTCUSDT',
@@ -271,19 +327,17 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                     'asset_class': 'Crypto Sentiment',
                     'direction': 'SHORT',
                     'category': 'Contrarian Greed',
-                    'title': f'Extreme Greed ({fg}/100) · Risiko-Reduktion prüfen',
-                    'rationale': f'Alternative.me Fear & Greed Index bei {fg}/100 ({ov.get("fear_greed_label")}).',
+                    'title': f'Extreme Greed ({fg}/100) · Elevated Risk Regime',
+                    'rationale': f'Alternative.me Fear & Greed Index at {fg}/100 ({ov.get("fear_greed_label")}).',
                     'metric_label': 'F&G Index',
                     'metric_value': f'{fg}/100',
                     'severity': 'medium',
-                    'jupiter_input_mint': cbbtc['mint'],
-                    'jupiter_output_mint': USDC_MINT,
                     'timestamp': now(),
                 })
     except Exception:
         pass
 
-    # 5. Technical MA50/MA200 & FinBERT signals on tradeable TradFi/Crypto assets
+    # 5. Technical MA50/MA200 & FinBERT signals on universe assets
     try:
         universe = (db.get('config', 'universe') or {}).get('data') or []
         syms = [t['symbol'] for t in universe]
@@ -308,16 +362,14 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                 'id': f'ma-cross-{sym}',
                 'symbol': sym,
                 'trade_symbol': tok['symbol'],
-                'asset_class': 'Technik GD50/200',
+                'asset_class': 'Technical MA50/200',
                 'direction': 'LONG' if bull else 'SHORT',
                 'category': 'Golden Cross' if bull else 'Death Cross',
-                'title': f'{sym}: {"Golden Cross" if bull else "Death Cross"} (GD50/GD200)',
-                'rationale': f'GD50 ({ma50_now:.2f}) kreuzt GD200 ({ma200_now:.2f}).',
-                'metric_label': 'GD50/200',
+                'title': f'{sym}: {"Golden Cross" if bull else "Death Cross"} (MA50/MA200)',
+                'rationale': f'MA50 ({ma50_now:.2f}) crosses MA200 ({ma200_now:.2f}).',
+                'metric_label': 'MA50/200',
                 'metric_value': f'{((ma50_now / ma200_now - 1) * 100):+.2f}%',
                 'severity': 'medium',
-                'jupiter_input_mint': USDC_MINT if bull else tok['mint'],
-                'jupiter_output_mint': tok['mint'] if bull else USDC_MINT,
                 'timestamp': now(),
             })
 
@@ -338,13 +390,11 @@ def generate_signals(db, crypto_service, jupiter_client, active_perp_chart: dict
                         'asset_class': 'FinBERT Sentiment',
                         'direction': 'LONG' if bull else 'SHORT',
                         'category': 'News Flow',
-                        'title': f'{sym}: Starkes News-Sentiment ({avg:+.2f})',
-                        'rationale': f'Durchschnitt aus {len(vals)} englischen Schlagzeilen liegt bei {avg:+.2f}.',
-                        'metric_label': 'FinBERT Ø',
+                        'title': f'{sym}: Strong News Sentiment ({avg:+.2f})',
+                        'rationale': f'Mean score across {len(vals)} headlines is {avg:+.2f}.',
+                        'metric_label': 'FinBERT Avg',
                         'metric_value': f'{avg:+.2f}',
                         'severity': 'low',
-                        'jupiter_input_mint': USDC_MINT if bull else tok['mint'],
-                        'jupiter_output_mint': tok['mint'] if bull else USDC_MINT,
                         'timestamp': now(),
                     })
     except Exception:

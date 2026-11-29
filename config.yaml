@@ -3,10 +3,8 @@
 sec_email: ''
 # SQLite-Datei relativ zum Projektordner.
 database: atlas.sqlite3
-# Optionaler Jupiter Developer API Key (https://portal.jup.ag). Leer = Free Keyless Tier (~1 RPS).
+# Optionaler Jupiter Developer API Key fuer hoehere Price/Search Rate Limits (https://portal.jup.ag). Leer = Free Keyless Tier.
 jupiter_api_key: ''
-# Solana RPC Endpoint fuer Wallet-Guthaben & On-Chain-Status.
-solana_rpc_url: 'https://api.mainnet-beta.solana.com'
 # FinBERT wird beim ersten News-Abruf lokal heruntergeladen.
 tickers:
   - {symbol: AAPL, name: Apple, region: US, type: Aktie}

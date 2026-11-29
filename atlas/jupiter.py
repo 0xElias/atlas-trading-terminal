@@ -1,4 +1,4 @@
-"""Jupiter Exchange Ultra v1, Price v3, verified xStocks/Crypto registry, and Solana RPC client."""
+"""Jupiter Price v3, token search, and verified xStocks/Crypto registry client."""
 
 import logging
 import os
@@ -10,13 +10,11 @@ import requests
 from requests.adapters import HTTPAdapter
 
 from .sources import error, number
-from .store import now
 
 LOG = logging.getLogger('atlas.jupiter')
 
 JUPITER_BASE = 'https://api.jup.ag'
 JUPITER_LITE_BASE = 'https://lite-api.jup.ag'
-DEFAULT_SOLANA_RPC = 'https://api.mainnet-beta.solana.com'
 TOKEN_PROGRAM_LEGACY = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 TOKEN_PROGRAM_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 
@@ -428,8 +426,6 @@ class JupiterClient:
         self._cache_lock = threading.Lock()
         self._price_cache: dict[str, tuple[float, dict]] = {}
         self._search_cache: dict[str, tuple[float, list]] = {}
-        self._quote_cache: dict[str, tuple[float, dict]] = {}
-        self._shield_cache: dict[str, tuple[float, list]] = {}
         self._token_meta_cache: dict[str, dict] = {
             t['mint']: {
                 'mint': t['mint'],
@@ -458,19 +454,6 @@ class JupiterClient:
             except Exception:
                 pass
         return ''
-
-    def get_solana_rpc(self) -> str:
-        env_rpc = os.environ.get('SOLANA_RPC_URL', '').strip()
-        if env_rpc:
-            return env_rpc
-        if self.config is not None:
-            try:
-                cfg_rpc = str(self.config.read().get('solana_rpc_url') or '').strip()
-                if cfg_rpc:
-                    return cfg_rpc
-            except Exception:
-                pass
-        return DEFAULT_SOLANA_RPC
 
     def _headers(self, api_key: str) -> dict:
         hdrs = {'User-Agent': 'AtlasTerminal/3.0', 'Accept': 'application/json'}
@@ -505,26 +488,6 @@ class JupiterClient:
             )
         return resp
 
-    def _jup_post(self, path: str, json: dict | None = None, api_key: str = '', timeout: int = 25):
-        """POST Jupiter endpoint on api.jup.ag, falling back to lite-api.jup.ag when keyless."""
-        self._gate(api_key)
-        hdrs = {**self._headers(api_key), 'Content-Type': 'application/json'}
-        resp = self.session.post(
-            f'{JUPITER_BASE}{path}',
-            json=json,
-            headers=hdrs,
-            timeout=timeout,
-        )
-        if not api_key and getattr(resp, 'status_code', None) in (401, 403, 429):
-            self._gate(api_key)
-            resp = self.session.post(
-                f'{JUPITER_LITE_BASE}{path}',
-                json=json,
-                headers=hdrs,
-                timeout=timeout,
-            )
-        return resp
-
     def _cache_token_meta_locked(self, mint: str, **fields):
         """Merge non-None token metadata into _token_meta_cache (caller holds _cache_lock)."""
         if not mint:
@@ -540,14 +503,6 @@ class JupiterClient:
                 else:
                     entry[key] = val
         self._token_meta_cache[mint] = entry
-
-    def _get_token_meta(self, mint: str) -> dict:
-        with self._cache_lock:
-            cached = self._token_meta_cache.get(mint)
-            if cached:
-                return dict(cached)
-        tok = TOKENS_BY_MINT.get(mint)
-        return dict(tok) if tok else {}
 
     def get_prices(self, mints: list[str], ttl: float = 15.0) -> dict[str, dict]:
         """Fetch batched USD prices from Jupiter Price v3 with 15s cache and stale fallback."""
@@ -777,361 +732,3 @@ class JupiterClient:
                 return int(meta['decimals'])
         return 6
 
-    def get_shield(self, mints: list[str], ttl: float = 60.0) -> dict:
-        """Fetch token security warnings from Jupiter Ultra /shield with 60s TTL cache."""
-        ordered = list(dict.fromkeys(str(m).strip() for m in (mints or []) if str(m).strip()))
-        if not ordered:
-            return {'warnings': {}, 'updated': now()}
-
-        now_ts = time.monotonic()
-        warnings_map: dict[str, list] = {}
-        missing: list[str] = []
-        stale: dict[str, list] = {}
-
-        with self._cache_lock:
-            for m in ordered:
-                entry = self._shield_cache.get(m)
-                if entry is not None:
-                    ts, payload = entry
-                    if (now_ts - ts) < ttl:
-                        warnings_map[m] = list(payload)
-                    else:
-                        stale[m] = list(payload)
-                        missing.append(m)
-                else:
-                    missing.append(m)
-
-        if missing:
-            api_key = self.get_api_key()
-            try:
-                resp = self._jup_get(
-                    '/ultra/v1/shield',
-                    params={'mints': ','.join(missing)},
-                    api_key=api_key,
-                    timeout=10,
-                )
-                resp.raise_for_status()
-                raw = resp.json()
-                parsed_map: dict[str, list] = {}
-                if isinstance(raw, dict):
-                    src = raw.get('warnings') if isinstance(raw.get('warnings'), dict) else raw
-                    for m in missing:
-                        val = src.get(m)
-                        parsed_map[m] = list(val) if isinstance(val, list) else []
-                elif isinstance(raw, list):
-                    by_addr = {}
-                    for item in raw:
-                        if isinstance(item, dict):
-                            addr = item.get('mint') or item.get('address') or item.get('id')
-                            if addr:
-                                w = item.get('warnings')
-                                by_addr[addr] = list(w) if isinstance(w, list) else []
-                    for m in missing:
-                        parsed_map[m] = by_addr.get(m, [])
-                else:
-                    for m in missing:
-                        parsed_map[m] = []
-
-                stamp_ts = time.monotonic()
-                with self._cache_lock:
-                    for m in missing:
-                        items = parsed_map.get(m, [])
-                        self._shield_cache[m] = (stamp_ts, items)
-                        warnings_map[m] = list(items)
-            except Exception as exc:
-                LOG.warning('Jupiter shield fehlgeschlagen: %s', error(exc))
-                for m in missing:
-                    warnings_map[m] = list(stale.get(m, []))
-
-        return {'warnings': warnings_map, 'updated': now()}
-
-    def get_quote(
-        self,
-        input_mint: str,
-        output_mint: str,
-        amount_raw: int,
-        taker: str | None = None,
-        api_key_override: str | None = None,
-    ) -> dict:
-        """Fetch an Ultra v1 swap quote (and unsigned base64 tx when taker is supplied)."""
-        if amount_raw <= 0:
-            raise ValueError('Betrag muss positiv sein')
-        if input_mint == output_mint:
-            raise ValueError('Input- und Output-Token dürfen nicht identisch sein')
-
-        cache_key = f'{input_mint}:{output_mint}:{amount_raw}'
-        if not taker:
-            now_ts = time.monotonic()
-            with self._cache_lock:
-                hit = self._quote_cache.get(cache_key)
-                if hit and (now_ts - hit[0]) < 5.0:
-                    return dict(hit[1])
-
-        api_key = self.get_api_key(api_key_override)
-        params = {
-            'inputMint': input_mint,
-            'outputMint': output_mint,
-            'amount': str(int(amount_raw)),
-        }
-        if taker:
-            params['taker'] = taker.strip()
-
-        resp = self._jup_get(
-            '/ultra/v1/order',
-            params=params,
-            api_key=api_key,
-            timeout=12,
-        )
-        if resp.status_code >= 400:
-            detail = ''
-            try:
-                body = resp.json()
-                detail = body.get('errorMessage') or body.get('error') or resp.text
-            except Exception:
-                detail = resp.text
-            raise ValueError(f'Jupiter Ultra Quote Fehler ({resp.status_code}): {detail[:180]}')
-
-        d = resp.json() or {}
-        if d.get('errorCode') or d.get('errorMessage'):
-            raise ValueError(d.get('errorMessage') or f"Jupiter Error {d.get('errorCode')}")
-
-        in_dec = self.get_decimals(input_mint)
-        out_dec = self.get_decimals(output_mint)
-        in_meta = self._get_token_meta(input_mint)
-        out_meta = self._get_token_meta(output_mint)
-        in_raw = int(d.get('inAmount') or amount_raw)
-        out_raw = int(d.get('outAmount') or 0)
-        if out_raw <= 0:
-            raise ValueError('Keine Liquidität / gültige Route von Jupiter erhalten')
-
-        route_labels = []
-        for hop in d.get('routePlan') or []:
-            info = hop.get('swapInfo') or {}
-            lbl = info.get('label')
-            pct_val = number(hop.get('percent'))
-            if lbl:
-                route_labels.append({'label': str(lbl), 'percent': pct_val})
-
-        in_ui = in_raw / (10 ** in_dec)
-        out_ui = out_raw / (10 ** out_dec)
-        in_usd = number(d.get('inUsdValue'))
-        out_usd = number(d.get('outUsdValue'))
-        impact = number(d.get('priceImpactPct'))
-        if impact is None:
-            impact = number(d.get('priceImpact'))
-
-        normalized = {
-            'input_mint': input_mint,
-            'output_mint': output_mint,
-            'in_symbol': in_meta.get('symbol') or input_mint[:6],
-            'out_symbol': out_meta.get('symbol') or output_mint[:6],
-            'in_icon': in_meta.get('icon'),
-            'out_icon': out_meta.get('icon'),
-            'in_amount_raw': str(in_raw),
-            'out_amount_raw': str(out_raw),
-            'in_amount_ui': in_ui,
-            'out_amount_ui': out_ui,
-            'in_decimals': in_dec,
-            'out_decimals': out_dec,
-            'in_usd': in_usd,
-            'out_usd': out_usd,
-            'effective_rate': (out_ui / in_ui) if in_ui > 0 else None,
-            'price_impact_pct': impact,
-            'slippage_bps': int(d.get('slippageBps') or 0),
-            'fee_bps': int(d.get('feeBps') or 0),
-            'prioritization_fee_lamports': int(d.get('prioritizationFeeLamports') or 0),
-            'signature_fee_lamports': int(d.get('signatureFeeLamports') or 0),
-            'rent_fee_lamports': int(d.get('rentFeeLamports') or 0),
-            'router': d.get('router') or 'ultra',
-            'mode': d.get('mode') or 'ultra',
-            'swap_type': d.get('swapType') or 'aggregator',
-            'gasless': bool(d.get('gasless')),
-            'route_labels': route_labels,
-            'request_id': d.get('requestId'),
-            'transaction': d.get('transaction'),
-            'total_time_ms': d.get('totalTime'),
-            'fetched_at': now(),
-        }
-        if not taker:
-            with self._cache_lock:
-                self._quote_cache[cache_key] = (time.monotonic(), normalized)
-        return normalized
-
-    def execute_order(
-        self,
-        signed_transaction: str,
-        request_id: str,
-        api_key_override: str | None = None,
-    ) -> dict:
-        """Submit a signed base64 VersionedTransaction to Jupiter Ultra /execute."""
-        if not signed_transaction or not request_id:
-            raise ValueError('signedTransaction und requestId erforderlich')
-        api_key = self.get_api_key(api_key_override)
-        resp = self._jup_post(
-            '/ultra/v1/execute',
-            json={
-                'signedTransaction': signed_transaction,
-                'requestId': request_id,
-            },
-            api_key=api_key,
-            timeout=25,
-        )
-        data = {}
-        try:
-            data = resp.json() or {}
-        except Exception:
-            data = {'raw': resp.text}
-        if resp.status_code >= 400:
-            raise ValueError(data.get('error') or data.get('errorMessage') or f'HTTP {resp.status_code}')
-        return data
-
-    def _make_balance_entry(self, mint: str, ui_amount: float, program: str, decimals: int | None = None) -> dict:
-        meta = self._get_token_meta(mint)
-        default_dec = 9 if mint == SOL_MINT else (meta.get('decimals') if meta.get('decimals') is not None else 6)
-        return {
-            'mint': mint,
-            'symbol': meta.get('symbol') or ('SOL' if mint == SOL_MINT else mint[:6]),
-            'name': meta.get('name') or ('Solana' if mint == SOL_MINT else 'SPL Token'),
-            'icon': meta.get('icon'),
-            'decimals': int(decimals) if decimals is not None else int(default_dec),
-            'ui_amount': ui_amount,
-            'program': program,
-            'category': meta.get('category') or ('crypto' if mint == SOL_MINT else 'other'),
-        }
-
-    def get_wallet_balances(self, wallet_address: str, rpc_url: str | None = None) -> dict:
-        """Query native SOL, legacy SPL tokens, and Token-2022 tokens via Solana RPC with Jupiter Ultra holdings fallback."""
-        addr = str(wallet_address or '').strip()
-        if not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}', addr):
-            raise ValueError('Ungültige Solana-Wallet-Adresse')
-
-        endpoint = (rpc_url or '').strip() or self.get_solana_rpc()
-        balances: dict[str, dict] = {}
-        rpc_errors = []
-        source = 'solana-rpc'
-
-        def rpc_call(method, params):
-            r = self.session.post(
-                endpoint,
-                json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params},
-                headers={'Content-Type': 'application/json'},
-                timeout=12,
-            )
-            r.raise_for_status()
-            payload = r.json()
-            if payload.get('error'):
-                raise ValueError(str(payload['error']))
-            return payload.get('result')
-
-        try:
-            sol_res = rpc_call('getBalance', [addr, {'commitment': 'confirmed'}])
-            lamports = int((sol_res or {}).get('value') or 0)
-            balances[SOL_MINT] = self._make_balance_entry(SOL_MINT, lamports / 1e9, 'native', decimals=9)
-        except Exception as exc:
-            rpc_errors.append('SOL: ' + error(exc))
-
-        for prog_name, prog_id in (('spl', TOKEN_PROGRAM_LEGACY), ('token2022', TOKEN_PROGRAM_2022)):
-            try:
-                res = rpc_call(
-                    'getParsedTokenAccountsByOwner',
-                    [addr, {'programId': prog_id}, {'encoding': 'jsonParsed', 'commitment': 'confirmed'}],
-                )
-                for acc in (res or {}).get('value') or []:
-                    info = (((acc.get('account') or {}).get('data') or {}).get('parsed') or {}).get('info') or {}
-                    mint = info.get('mint')
-                    ta = info.get('tokenAmount') or {}
-                    ui_amt = number(ta.get('uiAmount'))
-                    if not mint or ui_amt is None or ui_amt <= 0:
-                        continue
-                    prev_amt = balances.get(mint, {}).get('ui_amount', 0.0)
-                    balances[mint] = self._make_balance_entry(
-                        mint,
-                        prev_amt + ui_amt,
-                        prog_name,
-                        decimals=ta.get('decimals'),
-                    )
-            except Exception as exc:
-                rpc_errors.append(f'{prog_name}: ' + error(exc))
-
-        if rpc_errors or not balances:
-            try:
-                api_key = self.get_api_key()
-                resp = self._jup_get(
-                    f'/ultra/v1/holdings/{addr}',
-                    api_key=api_key,
-                    timeout=12,
-                )
-                resp.raise_for_status()
-                payload = resp.json() or {}
-                if payload.get('error'):
-                    raise ValueError(str(payload['error']))
-
-                ultra_balances: dict[str, dict] = {}
-                sol_ui = number(payload.get('uiAmount'))
-                if sol_ui is None and payload.get('amount') is not None:
-                    sol_ui = int(payload['amount']) / 1e9
-                if sol_ui is not None:
-                    ultra_balances[SOL_MINT] = self._make_balance_entry(SOL_MINT, sol_ui, 'native', decimals=9)
-
-                tokens_map = payload.get('tokens') or {}
-                if isinstance(tokens_map, dict):
-                    for mint, accs in tokens_map.items():
-                        acc_list = accs if isinstance(accs, list) else ([accs] if isinstance(accs, dict) else [])
-                        for acc in acc_list:
-                            if not isinstance(acc, dict):
-                                continue
-                            dec = acc.get('decimals')
-                            ui_amt = number(acc.get('uiAmount'))
-                            if ui_amt is None and acc.get('amount') is not None:
-                                d_val = int(dec) if dec is not None else self.get_decimals(mint)
-                                ui_amt = int(acc['amount']) / (10 ** d_val)
-                            if not mint or ui_amt is None or ui_amt <= 0:
-                                continue
-                            prog_id = acc.get('programId') or ''
-                            if prog_id == TOKEN_PROGRAM_2022:
-                                prog_name = 'token2022'
-                            elif prog_id == TOKEN_PROGRAM_LEGACY:
-                                prog_name = 'spl'
-                            else:
-                                meta = self._get_token_meta(mint)
-                                prog_name = 'token2022' if meta.get('token_program') == TOKEN_PROGRAM_2022 else 'spl'
-                            prev_amt = ultra_balances.get(mint, {}).get('ui_amount', 0.0)
-                            ultra_balances[mint] = self._make_balance_entry(
-                                mint,
-                                prev_amt + ui_amt,
-                                prog_name,
-                                decimals=dec,
-                            )
-                balances = ultra_balances
-                source = 'jupiter-ultra'
-                rpc_errors = []
-            except Exception as exc:
-                rpc_errors.append('jupiter-ultra: ' + error(exc))
-
-        mints = list(balances.keys())
-        prices = self.get_prices(mints) if mints else {}
-        total_usd = 0.0
-        rows = []
-        for mint, item in balances.items():
-            p = prices.get(mint, {})
-            px = p.get('usd_price')
-            val = item['ui_amount'] * px if px is not None else None
-            if val is not None:
-                total_usd += val
-            rows.append({
-                **item,
-                'usd_price': px,
-                'usd_value': val,
-                'change_24h': p.get('change_24h'),
-            })
-        rows.sort(key=lambda r: (r['usd_value'] is None, -(r['usd_value'] or 0.0), r['symbol']))
-
-        return {
-            'wallet': addr,
-            'rpc_url': endpoint,
-            'source': source,
-            'balances': rows,
-            'total_usd': total_usd,
-            'errors': rpc_errors,
-            'updated': now(),
-        }

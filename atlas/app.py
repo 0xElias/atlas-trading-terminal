@@ -1,12 +1,12 @@
-"""Unified FastAPI application for Atlas Terminal 3.0 (Landing, Pro Trade, Macro Terminal, Live Pulse)."""
+"""Unified FastAPI application for Atlas Terminal 3.0 (Landing, Overview, Charts, Macro Terminal, Live Pulse)."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import json
 import logging
 import os
 import re
 import threading
+from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 import pandas as pd
@@ -18,22 +18,15 @@ from pydantic import BaseModel, Field
 
 from . import extensions as ext
 from .crypto import CryptoDataService
+from .exchanges import ExchangeAggregator
 from .helpers import market_open, price_series, yoy
-from .jupiter import JupiterClient, TOKENS_BY_SYMBOL, resolve_trade_token
+from .jupiter import TOKENS_BY_SYMBOL, JupiterClient, resolve_trade_token
 from .pulse_feed import build_feed, build_ticker_detail
 from .pulse_live import LiveEngine
 from .risk import correlation, metrics, returns
 from .signals import generate_signals
-from .sources import Jobs, SERIES, error
-from .store import Config, ROOT, Store, now
-from .trading import (
-    execute_paper_swap,
-    get_paper_account,
-    initialize_trading,
-    list_trades,
-    log_live_trade,
-    reset_paper_account,
-)
+from .sources import SERIES, Jobs, error
+from .store import ROOT, Config, Store, now
 
 LOG = logging.getLogger('atlas')
 MARKETS = ['SPY', 'QQQ', '^GDAXI', '^STOXX50E', 'URTH', '^VIX', 'EURUSD=X', 'GC=F', 'BTC-USD', 'SOL-USD']
@@ -59,53 +52,6 @@ class AlertRequest(BaseModel):
     direction: Literal['above', 'below']
     target: float = Field(gt=0, le=1e12, allow_inf_nan=False)
     currency: Literal['EUR', 'USD']
-
-
-class JupiterExecuteRequest(BaseModel):
-    signed_transaction: str
-    request_id: str
-    api_key: str | None = None
-    input_mint: str | None = None
-    output_mint: str | None = None
-    input_symbol: str | None = None
-    output_symbol: str | None = None
-    input_amount: float | None = None
-    output_amount: float | None = None
-    usd_value: float | None = None
-    price_impact_pct: float | None = None
-    fee_bps: int | None = None
-    route: str | None = None
-    wallet: str | None = None
-
-
-class JupiterSettingsRequest(BaseModel):
-    jupiter_api_key: str = ''
-    solana_rpc_url: str = 'https://api.mainnet-beta.solana.com'
-
-
-class PaperSwapRequest(BaseModel):
-    input_mint: str
-    output_mint: str
-    ui_amount: float = Field(gt=0, le=1e12, allow_inf_nan=False)
-    input_symbol: str = ''
-    output_symbol: str = ''
-    note: str = ''
-
-
-class LiveTradeLogRequest(BaseModel):
-    input_mint: str
-    output_mint: str
-    input_amount: float = Field(gt=0, le=1e12, allow_inf_nan=False)
-    output_amount: float = Field(ge=0, le=1e15, allow_inf_nan=False)
-    input_symbol: str = ''
-    output_symbol: str = ''
-    usd_value: float | None = None
-    price_impact_pct: float | None = None
-    fee_bps: int | None = None
-    route: str = ''
-    tx_signature: str | None = None
-    wallet: str | None = None
-    note: str | None = None
 
 
 class _SelectiveGZipMiddleware:
@@ -164,10 +110,10 @@ def create_app(
     db = Store(db_path or ROOT / cfg.get('database', 'atlas.sqlite3'))
     jobs = Jobs(db, config)
     ext.initialize(db)
-    initialize_trading(db)
 
     jupiter = JupiterClient(config=config)
     crypto_svc = CryptoDataService()
+    exchange_agg = ExchangeAggregator()
     live_engine = LiveEngine(db, config, jobs, poll_interval=poll_interval)
 
     def sync_universe():
@@ -270,6 +216,7 @@ def create_app(
     app.state.live = live_engine
     app.state.jupiter = jupiter
     app.state.crypto = crypto_svc
+    app.state.exchanges = exchange_agg
 
     app.add_middleware(_StaticCacheMiddleware)
     app.add_middleware(_SelectiveGZipMiddleware, minimum_size=500)
@@ -362,9 +309,10 @@ def create_app(
     def overview_page():
         return FileResponse(ROOT / 'static' / 'overview.html')
 
+    @app.get('/charts')
     @app.get('/trade')
-    def trade_page():
-        return FileResponse(ROOT / 'static' / 'trade.html')
+    def charts_page():
+        return FileResponse(ROOT / 'static' / 'charts.html')
 
     @app.get('/terminal')
     def terminal_page():
@@ -396,19 +344,67 @@ def create_app(
         stored_rows = 0
         for rec in db.get_many('prices', [t['symbol'] for t in uni]).values():
             stored_rows += len(rec.get('data') or [])
+        try:
+            active_venues = exchange_agg.get_venue_status().get('active_count')
+        except Exception:
+            active_venues = None
         return {
             'unique_products': len(uni) + len(TOKENS_BY_SYMBOL),
             'tradeable_markets': (perp_data.get('total_binance_markets') or 0) + (perp_data.get('total_hyperliquid_markets') or 0) + len(uni),
             'crypto_market_cap_usd': global_ov.get('total_market_cap_usd'),
             'fear_greed_value': global_ov.get('fear_greed_value'),
             'fear_greed_label': global_ov.get('fear_greed_label'),
+            'active_venues': active_venues,
             'stored_datapoints': stored_rows,
             'live_clients': live_engine.client_count(),
             'market_open': market_open(),
             'updated': now(),
         }
 
+    # --- Multi-Exchange Institutional Aggregation API ---
+
+    @app.get('/api/exchanges/status')
+    def exchanges_status():
+        return exchange_agg.get_venue_status()
+
+    @app.get('/api/exchanges/markets')
+    def exchanges_markets(limit: int = Query(default=35, ge=1, le=200)):
+        return exchange_agg.get_aggregated_markets(limit=limit)
+
+    @app.get('/api/exchanges/venues/{symbol}')
+    def exchanges_symbol_venues(symbol: str):
+        return exchange_agg.get_symbol_venues(symbol)
+
+    @app.get('/api/exchanges/options')
+    def exchanges_options():
+        return exchange_agg.get_deribit_overview()
+
+    @app.get('/api/exchanges/defi')
+    def exchanges_defi():
+        return exchange_agg.get_defi_liquidity()
+
     # --- Crypto Derivatives & Unified Multi-Pane Chart API ---
+
+    def _enrich_perp_chart(chart: dict, interval: str) -> dict:
+        """Attach Coinbase spot premium series and multi-venue summary to perp charts."""
+        if not isinstance(chart, dict) or chart.get('asset_class') != 'crypto_perp':
+            return chart
+        out = dict(chart)
+        chart_sym = out.get('symbol') or ''
+        try:
+            out['coinbase_premium'] = exchange_agg.get_coinbase_premium_series(
+                chart_sym, interval, out.get('candles') or []
+            )
+        except Exception:
+            out['coinbase_premium'] = []
+        try:
+            summary = (exchange_agg.get_symbol_venues(chart_sym) or {}).get('summary')
+        except Exception:
+            summary = None
+        out['exchange_summary'] = summary
+        if isinstance(summary, dict) and (summary.get('venues_count') or 0) > 1:
+            out['exchange'] = 'Multi-Exchange · Binance + Bybit + OKX + Hyperliquid'
+        return out
 
     @app.get('/api/crypto/markets')
     def crypto_markets():
@@ -436,7 +432,10 @@ def create_app(
                     raise HTTPException(502, str(exc)) from exc
             if tok.get('binance_symbol'):
                 try:
-                    return crypto_svc.get_perp_chart(tok['binance_symbol'], interval, limit)
+                    return _enrich_perp_chart(
+                        crypto_svc.get_perp_chart(tok['binance_symbol'], interval, limit),
+                        interval,
+                    )
                 except Exception:
                     try:
                         return crypto_svc.get_solana_token_chart(tok, interval, limit, db=db, jupiter_client=jupiter)
@@ -448,7 +447,10 @@ def create_app(
             if sym_upper in ('BTC-USD', 'ETH-USD', 'SOL-USD'):
                 perp_sym = sym_upper.replace('-USD', 'USDT')
                 try:
-                    return crypto_svc.get_perp_chart(perp_sym, interval, limit)
+                    return _enrich_perp_chart(
+                        crypto_svc.get_perp_chart(perp_sym, interval, limit),
+                        interval,
+                    )
                 except Exception:
                     pass
             try:
@@ -459,11 +461,14 @@ def create_app(
 
         # 3. Direct Binance USDT-M perp symbol (e.g. SOLUSDT, BTCUSDT, JUPUSDT)
         try:
-            return crypto_svc.get_perp_chart(sym_upper, interval, limit)
+            return _enrich_perp_chart(
+                crypto_svc.get_perp_chart(sym_upper, interval, limit),
+                interval,
+            )
         except Exception as exc:
             raise HTTPException(502, str(exc)) from exc
 
-    # --- Jupiter Exchange API Proxy & Wallet RPC ---
+    # --- Jupiter Price & xStocks Registry (Read-Only Market Data) ---
 
     @app.get('/api/jupiter/registry')
     def jupiter_registry(category: str | None = None):
@@ -477,78 +482,7 @@ def create_app(
     def jupiter_search(query: str = ''):
         return {'tokens': jupiter.search_tokens(query)}
 
-    @app.get('/api/jupiter/shield')
-    def jupiter_shield(mints: str = ''):
-        mint_list = [m.strip() for m in mints.split(',') if m.strip()]
-        return jupiter.get_shield(mint_list)
-
-    @app.get('/api/jupiter/quote')
-    def jupiter_quote(
-        input_mint: str,
-        output_mint: str,
-        amount: int = Query(gt=0),
-        taker: str | None = None,
-        api_key: str | None = None,
-    ):
-        try:
-            return jupiter.get_quote(input_mint, output_mint, amount, taker=taker, api_key_override=api_key)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, error(exc)) from exc
-
-    @app.post('/api/jupiter/execute')
-    def jupiter_execute(body: JupiterExecuteRequest):
-        try:
-            res = jupiter.execute_order(body.signed_transaction, body.request_id, api_key_override=body.api_key)
-            if res.get('status') == 'Success' and body.input_mint and body.output_mint and body.input_amount:
-                log_live_trade(db, {
-                    'input_mint': body.input_mint,
-                    'output_mint': body.output_mint,
-                    'input_symbol': body.input_symbol or '',
-                    'output_symbol': body.output_symbol or '',
-                    'input_amount': body.input_amount,
-                    'output_amount': body.output_amount or 0.0,
-                    'usd_value': body.usd_value,
-                    'price_impact_pct': body.price_impact_pct,
-                    'fee_bps': body.fee_bps,
-                    'route': body.route or 'Jupiter Ultra v1',
-                    'tx_signature': res.get('signature'),
-                    'wallet': body.wallet,
-                })
-            return res
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, error(exc)) from exc
-
-    @app.get('/api/jupiter/balances/{wallet}')
-    def jupiter_balances(wallet: str, rpc_url: str | None = None):
-        try:
-            return jupiter.get_wallet_balances(wallet, rpc_url=rpc_url)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, error(exc)) from exc
-
-    @app.get('/api/jupiter/settings')
-    def jupiter_settings():
-        key = jupiter.get_api_key()
-        masked = (key[:4] + '…' + key[-4:]) if len(key) > 8 else ('***' if key else '')
-        return {
-            'has_api_key': bool(key),
-            'masked_api_key': masked,
-            'solana_rpc_url': jupiter.get_solana_rpc(),
-        }
-
-    @app.post('/api/jupiter/settings')
-    def update_jupiter_settings(body: JupiterSettingsRequest):
-        config.update_field('jupiter_api_key', body.jupiter_api_key.strip())
-        rpc = body.solana_rpc_url.strip() or 'https://api.mainnet-beta.solana.com'
-        config.update_field('solana_rpc_url', rpc)
-        return jupiter_settings()
-
-    # --- Quantitative Signals & Paper/Live Trading ---
+    # --- Quantitative Signals ---
 
     @app.get('/api/signals')
     def api_signals(symbol: str | None = None):
@@ -560,44 +494,13 @@ def create_app(
                     active_chart = crypto_svc.get_perp_chart(sym, '15m', 80)
                 except Exception:
                     active_chart = None
-        return generate_signals(db, crypto_svc, jupiter, active_perp_chart=active_chart)
-
-    @app.get('/api/trading/paper/account')
-    def paper_account():
-        return get_paper_account(db, jupiter)
-
-    @app.post('/api/trading/paper/swap')
-    def paper_swap(body: PaperSwapRequest):
-        try:
-            return execute_paper_swap(
-                db,
-                jupiter,
-                input_mint=body.input_mint,
-                output_mint=body.output_mint,
-                ui_amount=body.ui_amount,
-                input_symbol=body.input_symbol,
-                output_symbol=body.output_symbol,
-                note=body.note,
-            )
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(502, error(exc)) from exc
-
-    @app.post('/api/trading/paper/reset')
-    def paper_reset():
-        return reset_paper_account(db, jupiter)
-
-    @app.get('/api/trading/trades')
-    def trading_trades(mode: str = 'all', limit: int = 50):
-        return {'trades': list_trades(db, mode=mode, limit=limit)}
-
-    @app.post('/api/trading/trades/log')
-    def trading_log_live(body: LiveTradeLogRequest):
-        try:
-            return log_live_trade(db, body.model_dump())
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
+        return generate_signals(
+            db,
+            crypto_svc,
+            jupiter,
+            active_perp_chart=active_chart,
+            exchange_agg=exchange_agg,
+        )
 
     # --- Atlas Terminal & Pulse Unified Endpoints ---
 
@@ -978,6 +881,7 @@ def create_app(
             category=category,
             crypto_service=crypto_svc if category in ('crypto', 'xstocks') else None,
             jupiter_client=jupiter if category in ('crypto', 'xstocks') else None,
+            exchange_agg=exchange_agg if category in ('crypto', 'xstocks') else None,
         )
 
     @app.get('/api/ticker/{symbol}')

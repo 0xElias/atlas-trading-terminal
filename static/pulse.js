@@ -229,13 +229,39 @@
     const g = card.global || {};
     const perps = card.perps || [];
     const xstocks = card.xstocks || [];
+    const deribitBtc = card.deribit?.btc || null;
+    const defi = card.defi || null;
+    const exSummary = card.exchange_summary || null;
+    const hasMultiExchange = Boolean(card.deribit || card.defi || card.exchange_summary);
+    const venuesCount = Number.isFinite(Number(card.venues_active)) && Number(card.venues_active) > 0
+      ? Number(card.venues_active)
+      : 10;
+
+    const btcDvol = typeof deribitBtc?.dvol === 'number' ? deribitBtc.dvol : null;
+    const pcRatio = typeof deribitBtc?.put_call_oi_ratio === 'number' ? deribitBtc.put_call_oi_ratio : null;
+    const stableSupply = typeof defi?.total_stablecoin_mcap_usd === 'number' ? defi.total_stablecoin_mcap_usd : null;
+    const stableChg7d = typeof defi?.stablecoin_change_7d_pct === 'number' ? defi.stablecoin_change_7d_pct : null;
+    const aggOi = typeof exSummary?.total_oi_usd === 'number' ? exSummary.total_oi_usd : null;
+    const cbPrem = typeof exSummary?.btc_coinbase_premium_pct === 'number' ? exSummary.btc_coinbase_premium_pct : null;
+
+    const multiExchangeStrip = hasMultiExchange
+      ? `<div class="bento-3 crypto-intel-row">`
+        + `<div class="mini-stat"><small>BTC DVOL</small><strong>${btcDvol != null ? esc(fmt2.format(btcDvol)) : '—'}</strong>`
+        + `<span class="mini-stat-sub">${pcRatio != null ? `P/C ${esc(fmt2.format(pcRatio))}` : '—'}</span></div>`
+        + `<div class="mini-stat"><small>Stablecoin Supply</small><strong>${stableSupply != null ? '$' + esc(fmtCompact(stableSupply)) : '—'}</strong>`
+        + `<span class="mini-stat-sub ${stableChg7d != null ? deltaTone(stableChg7d) : ''}">${stableChg7d != null ? `7d ${esc(fmtPct(stableChg7d))}` : '—'}</span></div>`
+        + `<div class="mini-stat"><small>Agg. Perp OI</small><strong>${aggOi != null ? '$' + esc(fmtCompact(aggOi)) : '—'}</strong>`
+        + `<span class="mini-stat-sub ${cbPrem != null ? deltaTone(cbPrem) : ''}">${cbPrem != null ? `CB Prem ${esc(fmtPct(cbPrem))}` : '—'}</span></div>`
+        + `</div>`
+      : '';
+
     const listRows = state.category === 'xstocks'
-      ? xstocks.map(x => `<a class="crypto-row" href="/trade?symbol=${encodeURIComponent(x.symbol)}">`
+      ? xstocks.map(x => `<a class="crypto-row" href="/charts?symbol=${encodeURIComponent(x.symbol)}">`
           + `<div><strong class="atlas-num">${esc(x.symbol)}</strong> <span class="muted" style="font-size:11px">${esc(x.name)}</span></div>`
           + `<div class="atlas-num" style="text-align:right"><strong>$${esc(fmtPrice(x.usd_price, 'USD'))}</strong> `
           + `<span class="${deltaTone(x.basis_pct)}" style="font-size:11px">${x.basis_pct != null ? 'Basis ' + fmtPct(x.basis_pct) : esc(fmtPct(x.change_24h))}</span></div>`
           + `</a>`).join('')
-      : perps.map(p => `<a class="crypto-row" href="/trade?symbol=${encodeURIComponent(p.symbol)}">`
+      : perps.map(p => `<a class="crypto-row" href="/charts?symbol=${encodeURIComponent(p.symbol)}">`
           + `<div><strong class="atlas-num">${esc(p.symbol)}</strong> <span class="muted atlas-num" style="font-size:11px">8h FR ${p.funding_8h_pct != null ? p.funding_8h_pct.toFixed(4) + '%' : '—'}</span></div>`
           + `<div class="atlas-num" style="text-align:right"><strong>$${esc(fmtPrice(p.price, 'USD'))}</strong> `
           + `<span class="${deltaTone(p.change_24h_pct)}" style="font-size:11px">${esc(fmtPct(p.change_24h_pct))}</span></div>`
@@ -243,15 +269,16 @@
 
     return `<article class="pulse-card" data-card-type="crypto_pulse">`
       + `<div class="card-head">`
-      + `<div><div class="card-kicker"><span>JUPITER &amp; DERIVATIVES</span><span>·</span><span>24/7 LIVE</span></div>`
+      + `<div><div class="card-kicker"><span>MULTI-EXCHANGE</span><span>·</span><span>${esc(venuesCount)} VENUES LIVE</span></div>`
       + `<h2 class="card-title">${state.category === 'xstocks' ? 'Solana xStocks (24/7)' : 'Crypto &amp; Perps Pulse'}</h2></div>`
-      + `<a href="/trade" class="pill pill-accent">Trade ${SVG_ARROW_UP_RIGHT}</a>`
+      + `<a href="/charts" class="pill pill-accent">Charts ${SVG_ARROW_UP_RIGHT}</a>`
       + `</div>`
       + `<div class="bento-3">`
       + `<div class="mini-stat"><small>Market Cap</small><strong>${g.total_market_cap_usd ? '$' + esc(fmtCompact(g.total_market_cap_usd)) : '—'}</strong></div>`
       + `<div class="mini-stat"><small>BTC Dom.</small><strong>${g.btc_dominance_pct != null ? esc(fmt2.format(g.btc_dominance_pct)) + '%' : '—'}</strong></div>`
       + `<div class="mini-stat"><small>Fear &amp; Greed</small><strong>${g.fear_greed_value != null ? esc(g.fear_greed_value + ' · ' + g.fear_greed_label) : '—'}</strong></div>`
       + `</div>`
+      + multiExchangeStrip
       + `<div class="crypto-list">${listRows || '<p class="muted" style="font-size:12px">No live crypto feeds available.</p>'}</div>`
       + `</article>`;
   }
@@ -378,9 +405,9 @@
       + rangeHtml + (chips.length ? `<div class="chip-row">${chips.join('')}</div>` : '') + headlineHtml
       + (card.error ? `<div class="muted" style="font-size:11px">Note: ${esc(card.error)}</div>` : '') + `</article>`;
 
-    const tradeTarget = card.trade_symbol || sym;
+    const chartTarget = card.trade_symbol || sym;
     const railHtml = `<div class="action-rail" aria-label="Actions for ${esc(sym)}">`
-      + `<a class="rail-btn is-trade" href="/trade?symbol=${encodeURIComponent(tradeTarget)}" title="Trade ${esc(tradeTarget)}">${SVG_TRADE}<span class="rail-lbl">Trade</span></a>`
+      + `<a class="rail-btn is-trade" href="/charts?symbol=${encodeURIComponent(chartTarget)}" title="Chart ${esc(chartTarget)}">${SVG_TRADE}<span class="rail-lbl">Chart</span></a>`
       + `<a class="rail-btn" href="/terminal?symbol=${encodeURIComponent(sym)}" title="Open in Terminal">${SVG_TERMINAL}<span class="rail-lbl">Terminal</span></a>`
       + `<button type="button" class="rail-btn" data-action="detail" data-symbol="${esc(sym)}" title="Inspect Deep-Dive (D)">${SVG_INSPECT}<span class="rail-lbl">Inspect</span></button>`
       + `<button type="button" class="rail-btn ${starred ? 'is-starred' : ''}" data-action="watch" data-symbol="${esc(sym)}" title="Watchlist (L)"><span class="watch-icon">${starred ? SVG_STAR_ON : SVG_STAR_OFF}</span><span class="rail-lbl">Watch</span></button>`
@@ -744,11 +771,11 @@
       ? `<div class="news-list">${newsRows.map(x => `<div class="news-item"><div class="news-item-top"><span class="muted" style="font-size:11px">${esc(x.publisher || x.source || '')} · ${esc(fmtStamp(x.date))}</span>${sentimentPill(x.sentiment)}</div><a href="${esc(safeHref(x.url))}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a></div>`).join('')}</div>`
       : '<p class="muted" style="font-size:12.5px">No recent headlines.</p>';
 
-    const tradeTarget = s.trade_symbol || s.symbol || '';
+    const chartTarget = s.trade_symbol || s.symbol || '';
     return `<div class="price-hero"><div class="price-main-wrap"><span class="price-big">${esc(fmtPrice(s.price, cur))}</span><span class="price-ccy">${esc(cur)}</span></div>`
       + `<div class="delta-stack"><span class="delta-pill ${tone}">${esc(fmtPct(s.change_pct))}</span></div></div>`
       + `<div class="sheet-action-bar">`
-      + `<a href="/trade?symbol=${encodeURIComponent(tradeTarget)}" class="btn-primary">${SVG_TRADE}<span>Trade</span></a>`
+      + `<a href="/charts?symbol=${encodeURIComponent(chartTarget)}" class="btn-primary">${SVG_TRADE}<span>Chart</span></a>`
       + `<a href="/terminal?symbol=${encodeURIComponent(s.symbol || '')}" class="btn-ghost">${SVG_TERMINAL}<span>Open Terminal</span></a>`
       + `<button type="button" class="btn-ghost" data-action="alert" data-symbol="${esc(s.symbol || '')}">${SVG_ALERT}<span>Set Alert</span></button>`
       + `</div>`

@@ -1003,6 +1003,20 @@ body.mode-reel .chart-box.chart-macro {
   color: var(--text);
 }
 
+.mini-stat-sub {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-stat-sub.pos { color: var(--pos); }
+.mini-stat-sub.neg { color: var(--neg); }
+
 /* Crypto List */
 .crypto-list {
   display: flex;

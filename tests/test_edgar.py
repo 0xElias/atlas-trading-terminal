@@ -1,5 +1,6 @@
 import pytest
-from atlas.edgar import parse_companyfacts, quarter_values, parse_filings
+
+from atlas.edgar import parse_companyfacts, parse_filings, quarter_values
 
 
 def fact(start, end, val, form='10-Q', filed='2025-03-01'):

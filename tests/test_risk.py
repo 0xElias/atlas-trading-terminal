@@ -1,7 +1,9 @@
 import math
+
 import pandas as pd
 import pytest
-from atlas.risk import returns, metrics, beta, correlation
+
+from atlas.risk import beta, correlation, metrics, returns
 
 P = pd.Series([100 * math.exp(x) for x in [0, .01, -.01, .02, -.02]], index=pd.date_range('2024-01-01', periods=5))
 B = pd.Series([100 * math.exp(x) for x in [0, .005, -.005, .01, -.01]], index=P.index)

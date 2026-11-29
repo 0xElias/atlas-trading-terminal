@@ -7,15 +7,37 @@
     SOLUSDT: 'SOL-USD',
   };
 
+  const VENUE_SHORT = {
+    binance: 'Binance',
+    bybit: 'Bybit',
+    okx: 'OKX',
+    hyperliquid: 'Hyperliquid',
+    bitget: 'Bitget',
+    gateio: 'Gate.io',
+    kraken: 'Kraken',
+    coinbase: 'Coinbase',
+    deribit: 'Deribit',
+    defillama: 'DeFiLlama',
+    jupiter: 'Jupiter',
+    geckoterminal: 'GeckoTerminal',
+    yahoo: 'Yahoo',
+    fred: 'FRED',
+    edgar: 'SEC',
+  };
+
   const state = {
     segment: 'perps',
     query: '',
     stats: null,
     global: null,
+    venueStatus: null,
+    exMarkets: [],
     perps: [],
     xstocks: [],
     tradfi: [],
     signals: [],
+    options: null,
+    defi: null,
     macro: null,
   };
 
@@ -70,6 +92,42 @@
     return resp.json();
   }
 
+  function renderVenuesStrip() {
+    const badge = $('ov-venues-badge');
+    const pills = $('ov-venues-pills');
+    if (!badge || !pills) return;
+
+    const vs = state.venueStatus;
+    const venues = vs?.venues || [];
+    if (!venues.length) {
+      badge.className = 'atlas-badge';
+      badge.textContent = 'Offline';
+      pills.innerHTML = '<span class="ov-venue-pill is-idle"><span class="ov-venue-dot"></span><span>Venue telemetry unavailable</span></span>';
+      return;
+    }
+
+    const active = vs.active_count ?? venues.filter(v => v.status === 'ok').length;
+    const total = vs.total_count ?? venues.length;
+    badge.className = `atlas-badge ${active > 0 ? 'atlas-badge-pos' : 'atlas-badge-warn'}`;
+    badge.textContent = `${active}/${total} Live`;
+
+    pills.innerHTML = venues.map(v => {
+      const st = v.status === 'ok'
+        ? 'is-ok'
+        : v.status === 'degraded'
+          ? 'is-degraded'
+          : v.status === 'error'
+            ? 'is-error'
+            : 'is-idle';
+      const label = VENUE_SHORT[v.id] || v.name || v.id;
+      const parts = [v.name || label, String(v.status || 'idle').toUpperCase()];
+      if (typeof v.latency_ms === 'number') parts.push(`${Math.round(v.latency_ms)} ms`);
+      if (typeof v.markets_count === 'number' && v.markets_count > 0) parts.push(`${v.markets_count} markets`);
+      if (v.error) parts.push(v.error);
+      return `<span class="ov-venue-pill ${st}" title="${esc(parts.join(' · '))}"><span class="ov-venue-dot" aria-hidden="true"></span><span>${esc(label)}</span></span>`;
+    }).join('');
+  }
+
   function renderKpis() {
     const st = state.stats || {};
     const gl = state.global || {};
@@ -101,94 +159,22 @@
 
     const mktCount = st.tradeable_markets;
     $('ov-kpi-markets').textContent = mktCount != null ? Number(mktCount).toLocaleString('en-US') : '—';
+    const venueTxt = st.active_venues != null ? `${st.active_venues} active venues` : 'Perps, xStocks & TradFi';
     $('ov-kpi-markets-sub').textContent = st.unique_products != null
-      ? `${Number(st.unique_products).toLocaleString('en-US')} tracked products & xStocks`
-      : 'Perps, xStocks & TradFi';
-  }
+      ? `${Number(st.unique_products).toLocaleString('en-US')} products · ${venueTxt}`
+      : venueTxt;
 
-  function renderWalletUi() {
-    const w = window.AtlasWallet?.getState?.() || { connected: false, mode: 'disconnected', balances: [] };
-    const kpiVal = $('ov-kpi-wallet');
-    const kpiSub = $('ov-kpi-wallet-sub');
-    const kpiBadge = $('ov-kpi-wallet-badge');
-    const cardBadge = $('ov-wallet-mode-badge');
-    const cardBody = $('ov-wallet-body');
-
-    if (!w.connected || !w.address) {
-      kpiBadge.className = 'atlas-badge';
-      kpiBadge.textContent = 'Disconnected';
-      kpiVal.textContent = 'Not Connected';
-      kpiSub.innerHTML = `<button type="button" id="ov-kpi-connect-btn" class="ov-inline-action">Connect wallet or watch address →</button>`;
-      $('ov-kpi-connect-btn')?.addEventListener('click', () => window.AtlasWallet?.openModal?.());
-
-      cardBadge.className = 'atlas-badge';
-      cardBadge.textContent = 'Non-Custodial';
-      cardBody.innerHTML = `
-        <div class="ov-wallet-empty">
-          <p class="ov-wallet-desc">Connect Phantom, Solflare, Backpack, or Jupiter via Wallet Standard, or watch any Base58 Solana address.</p>
-          <button type="button" id="ov-card-connect-btn" class="atlas-btn atlas-btn-primary" style="width:100%;">Connect Solana Wallet</button>
-        </div>
-      `;
-      $('ov-card-connect-btn')?.addEventListener('click', () => window.AtlasWallet?.openModal?.());
-      return;
+    const spread = state.macro?.spread;
+    const spEl = $('ov-kpi-spread');
+    spEl.className = 'ov-kpi-val atlas-num';
+    if (typeof spread?.value === 'number') {
+      spEl.textContent = `${spread.value >= 0 ? '+' : ''}${spread.value.toFixed(2)}%`;
+      spEl.classList.add(spread.value < 0 ? 'neg' : 'pos');
+      $('ov-kpi-spread-sub').textContent = spread.date ? `FRED · ${spread.date}` : 'US Treasury curve';
+    } else {
+      spEl.textContent = '—';
+      $('ov-kpi-spread-sub').textContent = 'US Treasury yield curve';
     }
-
-    const isWatch = w.mode === 'watch';
-    const shortAddr = window.AtlasWallet.shortAddress(w.address);
-    const equityStr = w.loadingBalances
-      ? 'Loading…'
-      : (typeof w.totalUsd === 'number' ? fmtPx(w.totalUsd) : '—');
-    const count = (w.balances || []).length;
-
-    kpiBadge.className = `atlas-badge ${isWatch ? 'atlas-badge-info' : 'atlas-badge-pos'}`;
-    kpiBadge.textContent = isWatch ? 'Watch-Only' : (w.walletName || 'Connected');
-    kpiVal.textContent = equityStr;
-    kpiSub.innerHTML = `<span class="atlas-num">${esc(shortAddr)}</span> · ${count} asset${count === 1 ? '' : 's'}`;
-
-    cardBadge.className = `atlas-badge ${isWatch ? 'atlas-badge-info' : 'atlas-badge-pos'}`;
-    cardBadge.textContent = isWatch ? 'Watch-Only' : (w.walletName || 'Connected');
-
-    const rows = (w.balances || []).slice(0, 6);
-    cardBody.innerHTML = `
-      <div class="ov-wallet-summary">
-        <div class="ov-wallet-top">
-          <div>
-            <div class="atlas-num" style="font-size:12px;font-weight:600;">${esc(shortAddr)}</div>
-            <div style="font-size:11px;color:var(--text-muted);">${w.balanceSource ? `Source: ${esc(w.balanceSource)}` : 'Solana Mainnet'}</div>
-          </div>
-          <div style="text-align:right;">
-            <div class="atlas-num" style="font-size:17px;font-weight:700;">${equityStr}</div>
-            <div style="font-size:11px;color:var(--text-muted);">${count} SPL / Token-2022</div>
-          </div>
-        </div>
-
-        ${rows.length ? `
-          <div class="ov-wallet-holdings">
-            ${rows.map(b => `
-              <div class="ov-holding-row">
-                <div class="ov-holding-left">
-                  <strong class="atlas-num" style="font-size:12px;">${esc(b.symbol)}</strong>
-                  <span style="font-size:11px;color:var(--text-muted);">${Number(b.ui_amount || 0).toLocaleString('en-US', { maximumFractionDigits: 4 })}</span>
-                </div>
-                <div class="ov-holding-right">
-                  <span class="atlas-num" style="font-size:12px;">${b.usd_value != null ? fmtPx(b.usd_value) : '—'}</span>
-                  <a href="/trade?symbol=${encodeURIComponent(b.symbol)}" class="atlas-btn atlas-btn-sm">Swap</a>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        ` : `<div class="ov-empty-inline">${w.loadingBalances ? 'Fetching on-chain holdings…' : (w.error ? esc(w.error) : 'No non-zero SPL balances detected.')}</div>`}
-
-        <div class="ov-wallet-foot">
-          <button type="button" id="ov-wallet-refresh-btn" class="atlas-btn atlas-btn-sm" style="flex:1;">Refresh</button>
-          <button type="button" id="ov-wallet-switch-btn" class="atlas-btn atlas-btn-sm" style="flex:1;">Switch</button>
-          <a href="/trade" class="atlas-btn atlas-btn-primary atlas-btn-sm" style="flex:1;">Trade</a>
-        </div>
-      </div>
-    `;
-
-    $('ov-wallet-refresh-btn')?.addEventListener('click', () => window.AtlasWallet?.refreshBalances?.());
-    $('ov-wallet-switch-btn')?.addEventListener('click', () => window.AtlasWallet?.openModal?.());
   }
 
   function renderMarketsBoard() {
@@ -203,26 +189,41 @@
       thead.innerHTML = `
         <tr>
           <th>Market</th>
-          <th class="is-num">Last Price</th>
-          <th class="is-num">24h Change</th>
-          <th class="is-num">8h Funding</th>
-          <th class="is-num">24h Volume</th>
+          <th class="is-num">Price</th>
+          <th class="is-num">24h</th>
+          <th class="is-num">Agg. OI</th>
+          <th class="is-num">OI Funding</th>
+          <th class="is-num">Agg. 24h Vol</th>
           <th class="is-num">Workspace</th>
         </tr>
       `;
-      const rows = state.perps.filter(m =>
+      const sourceRows = state.exMarkets.length ? state.exMarkets : state.perps;
+      const rows = sourceRows.filter(m =>
         !q || m.symbol.toLowerCase().includes(q) || (m.name || '').toLowerCase().includes(q) || (m.base || '').toLowerCase().includes(q)
       );
       countBadge.textContent = String(rows.length);
       if (!rows.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="ov-empty-cell">No perpetual markets match "${esc(state.query)}".</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="ov-empty-cell">No perpetual markets match "${esc(state.query)}".</td></tr>`;
         return;
       }
       tbody.innerHTML = rows.map(m => {
         const chgCls = typeof m.change_24h_pct === 'number' ? (m.change_24h_pct >= 0 ? 'pos' : 'neg') : 'muted';
-        const fr = m.funding_8h_pct;
+        const oi = m.total_oi_usd ?? m.hl_oi_usd;
+        const fr = m.oi_weighted_funding_8h_pct ?? m.funding_8h_pct;
+        const vol = m.total_volume_24h_usd ?? m.volume_24h_usd;
         const frCls = typeof fr === 'number' ? (fr > 0.02 ? 'neg' : fr < 0 ? 'pos' : 'secondary') : 'muted';
         const termSym = PERP_TO_TERMINAL[m.symbol] || m.symbol;
+
+        const venuePill = typeof m.venues_count === 'number' && m.venues_count > 0
+          ? `<span class="ov-pill-xs">${m.venues_count} venue${m.venues_count === 1 ? '' : 's'}</span>`
+          : '';
+        const cbPrem = typeof m.coinbase_premium_pct === 'number'
+          ? `<span class="ov-pill-xs ${m.coinbase_premium_pct >= 0 ? 'is-pos' : 'is-neg'}" title="Coinbase Spot vs Binance Perp Premium">CB ${fmtPct(m.coinbase_premium_pct, 2)}</span>`
+          : '';
+        const arbLine = typeof m.funding_arb_apr_pct === 'number' && m.funding_arb_apr_pct >= 15
+          ? `<div class="ov-funding-sub atlas-num" title="${esc(m.best_long_venue || '')} vs ${esc(m.best_short_venue || '')}">Arb ${m.funding_arb_apr_pct.toFixed(1)}% APR</div>`
+          : '';
+
         return `
           <tr>
             <td>
@@ -230,17 +231,24 @@
                 <span class="ov-tok-mono">${esc((m.base || m.symbol).slice(0, 3))}</span>
                 <div>
                   <div class="ov-sym-primary">${esc(m.symbol)}</div>
-                  <div class="ov-sym-secondary">${esc(m.name || 'Perpetual')}</div>
+                  <div class="ov-sym-meta">
+                    <span class="ov-sym-secondary">${esc(m.name || 'Perpetual')}</span>
+                    ${venuePill}${cbPrem}
+                  </div>
                 </div>
               </div>
             </td>
             <td class="is-num">${fmtPx(m.price)}</td>
             <td class="is-num ${chgCls}">${fmtPct(m.change_24h_pct)}</td>
-            <td class="is-num ${frCls}">${typeof fr === 'number' ? `${fr > 0 ? '+' : ''}${fr.toFixed(4)}%` : '—'}</td>
-            <td class="is-num">${fmtCompactUsd(m.volume_24h_usd)}</td>
+            <td class="is-num">${fmtCompactUsd(oi)}</td>
+            <td class="is-num">
+              <span class="${frCls}">${typeof fr === 'number' ? `${fr > 0 ? '+' : ''}${fr.toFixed(4)}%` : '—'}</span>
+              ${arbLine}
+            </td>
+            <td class="is-num">${fmtCompactUsd(vol)}</td>
             <td class="is-num">
               <div class="ov-row-actions">
-                <a href="/trade?symbol=${encodeURIComponent(m.symbol)}" class="atlas-btn atlas-btn-primary atlas-btn-sm">Trade</a>
+                <a href="/charts?symbol=${encodeURIComponent(m.symbol)}" class="atlas-btn atlas-btn-primary atlas-btn-sm">Chart</a>
                 <a href="/terminal?symbol=${encodeURIComponent(termSym)}" class="atlas-btn atlas-btn-sm">Terminal</a>
               </div>
             </td>
@@ -284,7 +292,7 @@
                 ${iconHtml}
                 <div>
                   <div class="ov-sym-primary">${esc(t.symbol)}</div>
-                  <div class="ov-sym-secondary">${esc(t.name)} · Token-2022</div>
+                  <div class="ov-sym-secondary">${esc(t.name)} · Tokenized Equity</div>
                 </div>
               </div>
             </td>
@@ -294,7 +302,7 @@
             <td class="is-num ${basisCls}">${typeof t.basis_pct === 'number' ? fmtPct(t.basis_pct) : '—'}</td>
             <td class="is-num">
               <div class="ov-row-actions">
-                <a href="/trade?symbol=${encodeURIComponent(t.symbol)}" class="atlas-btn atlas-btn-primary atlas-btn-sm">Trade</a>
+                <a href="/charts?symbol=${encodeURIComponent(t.symbol)}" class="atlas-btn atlas-btn-primary atlas-btn-sm">Chart</a>
                 <a href="/terminal?symbol=${encodeURIComponent(termSym)}" class="atlas-btn atlas-btn-sm">Terminal</a>
               </div>
             </td>
@@ -304,7 +312,6 @@
       return;
     }
 
-    // Equities & Macro (TradFi Universe)
     thead.innerHTML = `
       <tr>
         <th>Instrument</th>
@@ -325,7 +332,7 @@
     }
     tbody.innerHTML = rows.map(u => {
       const chgCls = typeof u.change_pct === 'number' ? (u.change_pct >= 0 ? 'pos' : 'neg') : 'muted';
-      const tradeTarget = u.trade_symbol || u.symbol;
+      const chartTarget = u.trade_symbol || u.symbol;
       return `
         <tr>
           <td>
@@ -344,7 +351,7 @@
           <td class="is-num">
             <div class="ov-row-actions">
               <a href="/terminal?symbol=${encodeURIComponent(u.symbol)}" class="atlas-btn atlas-btn-primary atlas-btn-sm">Terminal</a>
-              ${u.trade_symbol ? `<a href="/trade?symbol=${encodeURIComponent(tradeTarget)}" class="atlas-btn atlas-btn-sm">Trade</a>` : ''}
+              <a href="/charts?symbol=${encodeURIComponent(chartTarget)}" class="atlas-btn atlas-btn-sm">Chart</a>
             </div>
           </td>
         </tr>
@@ -361,15 +368,14 @@
     countEl.textContent = String(sigs.length);
 
     if (!sigs.length) {
-      listEl.innerHTML = `<div class="ov-empty-inline">No high-conviction microstructure or funding anomalies active right now.</div>`;
+      listEl.innerHTML = `<div class="ov-empty-inline">No high-conviction microstructure, arb, or volatility setups active right now.</div>`;
       return;
     }
 
-    listEl.innerHTML = sigs.slice(0, 5).map(s => {
+    listEl.innerHTML = sigs.slice(0, 6).map(s => {
       const dir = (s.direction || 'LONG').toUpperCase();
       const dirCls = dir === 'SHORT' ? 'atlas-badge-neg' : 'atlas-badge-pos';
-      const side = dir === 'SHORT' ? 'sell' : 'buy';
-      const sym = s.trade_symbol || s.symbol || 'SOL';
+      const sym = s.symbol || s.trade_symbol || 'SOLUSDT';
       return `
         <article class="ov-signal-item">
           <div class="ov-signal-top">
@@ -382,11 +388,144 @@
           <div class="ov-signal-rationale">${esc(s.rationale)}</div>
           <div class="ov-signal-foot">
             <span style="font-size:11px;color:var(--text-muted);">${esc(s.asset_class || '')}</span>
-            <a href="/trade?symbol=${encodeURIComponent(sym)}&side=${side}" class="atlas-btn atlas-btn-sm">Trade ${esc(sym)} →</a>
+            <a href="/charts?symbol=${encodeURIComponent(sym)}" class="atlas-btn atlas-btn-sm">Chart ${esc(sym)} →</a>
           </div>
         </article>
       `;
     }).join('');
+  }
+
+  function renderDeribitOptions() {
+    const body = $('ov-options-body');
+    const oiBadge = $('ov-options-oi-badge');
+    if (!body) return;
+
+    const opt = state.options;
+    if (!opt || (!opt.btc && !opt.eth)) {
+      if (oiBadge) oiBadge.textContent = 'Unavailable';
+      body.innerHTML = '<div class="ov-empty-inline">Deribit options &amp; DVOL telemetry unavailable.</div>';
+      return;
+    }
+
+    const btc = opt.btc || {};
+    const eth = opt.eth || {};
+    const totalOi = opt.total_options_oi_usd;
+    if (oiBadge) {
+      oiBadge.textContent = totalOi != null ? `OI ${fmtCompactUsd(totalOi)}` : 'Options';
+    }
+
+    const vol24 =
+      typeof btc.options_volume_24h_usd === 'number' || typeof eth.options_volume_24h_usd === 'number'
+        ? (btc.options_volume_24h_usd || 0) + (eth.options_volume_24h_usd || 0)
+        : null;
+
+    const btcChg = btc.dvol_change_24h;
+    const ethChg = eth.dvol_change_24h;
+
+    body.innerHTML = `
+      <div class="ov-mini-grid">
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">BTC DVOL</span>
+          <span class="ov-mini-val atlas-num">${typeof btc.dvol === 'number' ? btc.dvol.toFixed(2) : '—'}</span>
+          <span class="ov-mini-sub atlas-num ${typeof btcChg === 'number' ? (btcChg >= 0 ? 'warn' : 'pos') : ''}">
+            ${typeof btcChg === 'number' ? `${btcChg >= 0 ? '+' : ''}${btcChg.toFixed(2)} pts 24h` : '30d Implied Vol'}
+          </span>
+        </div>
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">ETH DVOL</span>
+          <span class="ov-mini-val atlas-num">${typeof eth.dvol === 'number' ? eth.dvol.toFixed(2) : '—'}</span>
+          <span class="ov-mini-sub atlas-num ${typeof ethChg === 'number' ? (ethChg >= 0 ? 'warn' : 'pos') : ''}">
+            ${typeof ethChg === 'number' ? `${ethChg >= 0 ? '+' : ''}${ethChg.toFixed(2)} pts 24h` : '30d Implied Vol'}
+          </span>
+        </div>
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">Put / Call OI</span>
+          <span class="ov-mini-val atlas-num">${typeof btc.put_call_oi_ratio === 'number' ? btc.put_call_oi_ratio.toFixed(2) : '—'}</span>
+          <span class="ov-mini-sub atlas-num">ETH P/C ${typeof eth.put_call_oi_ratio === 'number' ? eth.put_call_oi_ratio.toFixed(2) : '—'}</span>
+        </div>
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">24h Options Vol</span>
+          <span class="ov-mini-val atlas-num">${fmtCompactUsd(vol24)}</span>
+          <span class="ov-mini-sub atlas-num">Total OI ${fmtCompactUsd(totalOi)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderDefiLiquidity() {
+    const body = $('ov-defi-body');
+    if (!body) return;
+
+    const defi = state.defi;
+    if (!defi || (defi.total_stablecoin_mcap_usd == null && defi.total_defi_tvl_usd == null)) {
+      body.innerHTML = '<div class="ov-empty-inline">DeFiLlama stablecoin &amp; TVL telemetry unavailable.</div>';
+      return;
+    }
+
+    const chg7dUsd = defi.stablecoin_change_7d_usd;
+    const chg7dPct = defi.stablecoin_change_7d_pct;
+    const flowCls = typeof chg7dPct === 'number' ? (chg7dPct >= 0 ? 'pos' : 'neg') : '';
+    const flowStr = typeof chg7dUsd === 'number' || typeof chg7dPct === 'number'
+      ? `${typeof chg7dUsd === 'number' ? `${chg7dUsd >= 0 ? '+' : ''}${fmtCompactUsd(chg7dUsd)}` : ''} ${typeof chg7dPct === 'number' ? `(${fmtPct(chg7dPct)})` : ''} 7d`
+      : 'Global stablecoin cap';
+
+    const stables = (defi.stablecoins || []).slice(0, 4);
+    const chains = (defi.top_chains || []).slice(0, 4);
+
+    body.innerHTML = `
+      <div class="ov-mini-grid">
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">Stablecoin Supply</span>
+          <span class="ov-mini-val atlas-num">${fmtCompactUsd(defi.total_stablecoin_mcap_usd)}</span>
+          <span class="ov-mini-sub atlas-num ${flowCls}">${esc(flowStr.trim())}</span>
+        </div>
+        <div class="ov-mini-tile">
+          <span class="ov-mini-label">Total DeFi TVL</span>
+          <span class="ov-mini-val atlas-num">${fmtCompactUsd(defi.total_defi_tvl_usd)}</span>
+          <span class="ov-mini-sub">Cross-chain protocol TVL</span>
+        </div>
+      </div>
+
+      ${stables.length ? `
+        <div class="ov-share-section">
+          <div class="ov-share-head">Top Stablecoins</div>
+          <div class="ov-share-list">
+            ${stables.map(s => {
+              const pct = typeof s.share_pct === 'number' ? Math.max(0, Math.min(100, s.share_pct)) : 0;
+              return `
+                <div class="ov-share-row">
+                  <div class="ov-share-meta">
+                    <span class="ov-share-name">${esc(s.symbol)}</span>
+                    <span class="ov-share-nums atlas-num">${fmtCompactUsd(s.mcap_usd)} · ${pct.toFixed(1)}%</span>
+                  </div>
+                  <div class="ov-share-track"><div class="ov-share-fill is-accent" style="width:${pct.toFixed(1)}%"></div></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${chains.length ? `
+        <div class="ov-share-section">
+          <div class="ov-share-head">Top Chains by TVL</div>
+          <div class="ov-share-list">
+            ${chains.map(c => {
+              const pct = typeof c.share_pct === 'number' ? Math.max(0, Math.min(100, c.share_pct)) : 0;
+              return `
+                <div class="ov-share-row">
+                  <div class="ov-share-meta">
+                    <span class="ov-share-name">${esc(c.name)}</span>
+                    <span class="ov-share-nums atlas-num">${fmtCompactUsd(c.tvl_usd)} · ${pct.toFixed(1)}%</span>
+                  </div>
+                  <div class="ov-share-track"><div class="ov-share-fill" style="width:${pct.toFixed(1)}%"></div></div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
   }
 
   function renderMacroBenchmarks() {
@@ -405,7 +544,7 @@
         val: typeof spread?.value === 'number' ? `${spread.value >= 0 ? '+' : ''}${spread.value.toFixed(2)}%` : '—',
         sub: spread?.date ? `FRED · ${spread.date}` : 'US Treasury Curve',
         cls: typeof spread?.value === 'number' ? (spread.value < 0 ? 'neg' : 'pos') : '',
-        href: '/terminal?view=ECO',
+        href: '/terminal?tab=ECO',
       },
       {
         name: 'VIX Volatility',
@@ -444,16 +583,35 @@
     if (btn) btn.disabled = true;
 
     try {
-      const [statsRes, cryptoRes, regRes, mktsRes, sigRes, macroRes] = await Promise.allSettled([
+      const [
+        statsRes,
+        venuesRes,
+        exMarketsRes,
+        cryptoRes,
+        regRes,
+        mktsRes,
+        sigRes,
+        optRes,
+        defiRes,
+        macroRes,
+      ] = await Promise.allSettled([
         fetchJson('/api/landing/stats'),
+        fetchJson('/api/exchanges/status'),
+        fetchJson('/api/exchanges/markets?limit=35'),
         fetchJson('/api/crypto/markets'),
         fetchJson('/api/jupiter/registry'),
         fetchJson('/api/markets'),
         fetchJson('/api/signals'),
+        fetchJson('/api/exchanges/options'),
+        fetchJson('/api/exchanges/defi'),
         fetchJson('/api/macro?mode=summary'),
       ]);
 
       if (statsRes.status === 'fulfilled') state.stats = statsRes.value;
+      if (venuesRes.status === 'fulfilled') state.venueStatus = venuesRes.value;
+      if (exMarketsRes.status === 'fulfilled') {
+        state.exMarkets = exMarketsRes.value.markets || [];
+      }
       if (cryptoRes.status === 'fulfilled') {
         state.perps = cryptoRes.value.markets || [];
         state.global = cryptoRes.value.global || null;
@@ -467,15 +625,23 @@
       if (sigRes.status === 'fulfilled') {
         state.signals = sigRes.value.signals || [];
       }
+      if (optRes.status === 'fulfilled') {
+        state.options = optRes.value;
+      }
+      if (defiRes.status === 'fulfilled') {
+        state.defi = defiRes.value;
+      }
       if (macroRes.status === 'fulfilled') {
         state.macro = macroRes.value;
       }
 
+      renderVenuesStrip();
       renderKpis();
       renderMarketsBoard();
       renderSignals();
+      renderDeribitOptions();
+      renderDefiLiquidity();
       renderMacroBenchmarks();
-      renderWalletUi();
 
       const stamp = new Intl.DateTimeFormat('en-GB', {
         timeZone: 'Europe/Berlin',
@@ -517,17 +683,11 @@
     });
 
     $('ov-refresh-btn')?.addEventListener('click', () => loadAll(true));
-    $('ov-kpi-connect-btn')?.addEventListener('click', () => window.AtlasWallet?.openModal?.());
-    $('ov-card-connect-btn')?.addEventListener('click', () => window.AtlasWallet?.openModal?.());
-
-    window.addEventListener('atlas:wallet-changed', renderWalletUi);
-    window.addEventListener('atlas:balances-updated', renderWalletUi);
   }
 
   function boot() {
     window.AtlasShell?.init?.({ activePage: 'overview' });
     bindUi();
-    renderWalletUi();
     loadAll(false);
     setInterval(() => {
       if (!document.hidden) loadAll(false);

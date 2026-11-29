@@ -29,6 +29,17 @@ function compactNum(x) {
   return esc(n(x));
 }
 
+function compactUsd(x) {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return 'N/A';
+  const sign = x < 0 ? '-' : '';
+  const abs = Math.abs(x);
+  if (abs >= 1e12) return `${sign}$${fmt.format(abs / 1e12)}T`;
+  if (abs >= 1e9) return `${sign}$${fmt.format(abs / 1e9)}B`;
+  if (abs >= 1e6) return `${sign}$${fmt.format(abs / 1e6)}M`;
+  if (abs >= 1e3) return `${sign}$${fmt.format(abs / 1e3)}K`;
+  return `${sign}$${fmt.format(abs)}`;
+}
+
 function typeLabel(type) {
   return {
     Aktie: 'Equity',
@@ -126,7 +137,7 @@ function updateDatalist() {
     ['RISK', 'Risk metrics & correlation matrix'],
     ['NEWS', 'News & FinBERT sentiment'],
     ['ECO', 'Macroeconomic data & yield curve'],
-    ['PORT', 'EUR portfolio & connected Solana wallet'],
+    ['PORT', 'EUR portfolio holdings & valuation'],
     ['SCAN', 'Multi-asset screener'],
     ['ALERT', 'Price alerts'],
     ['CAL', 'Economic calendar'],
@@ -215,8 +226,8 @@ function marketTable(rows) {
     col('change', 'Chg Abs'),
     col('change_pct', 'Chg %'),
     col('currency', 'CCY'),
-    col('date', 'Trade Date'),
-    'Execution',
+    col('date', 'Date'),
+    'Charts',
     'Source / Updated'
   ];
   return table(headers, sorted.map(r => [
@@ -228,7 +239,7 @@ function marketTable(rows) {
     signed(r.change_pct, pct),
     esc(r.currency || 'N/A') + (r.currency_error && !r.currency ? `<small title="${esc(r.currency_error)}"> · Error</small>` : ''),
     d(r.date),
-    r.trade_symbol ? `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(r.trade_symbol)}">Trade ${esc(r.trade_symbol)} ↗</a>` : '<span class="muted">—</span>',
+    `<a class="trade-jump" href="/charts?symbol=${encodeURIComponent(r.trade_symbol || r.symbol)}">Chart ${esc(r.trade_symbol || r.symbol)} ↗</a>`,
     esc(r.source) + ' · ' + esc(stamp(r.updated))
   ]));
 }
@@ -408,6 +419,94 @@ function sentimentBarHtml(rows) {
   return `<div class="sent-bar" role="img" aria-label="Sentiment distribution"><div class="sent-seg-pos" style="width:${pPos}%"></div><div class="sent-seg-neu" style="width:${pNeu}%"></div><div class="sent-seg-neg" style="width:${pNeg}%"></div></div><div class="sent-legend"><span class="pos">Positive: ${pos} (${pPos}%)</span><span class="muted">Neutral: ${neu} (${pNeu}%)</span><span class="neg">Negative: ${neg} (${pNeg}%)</span></div>`;
 }
 
+function venueStatusPanel(exStatus) {
+  if (!exStatus || !Array.isArray(exStatus.venues) || !exStatus.venues.length) {
+    return panel('CONNECTED DATA SOURCES & EXCHANGES', fail('Venue telemetry unavailable'));
+  }
+  const badgeMap = {
+    ok: ['badge-pos', 'LIVE'],
+    degraded: ['badge-warn', 'DEGRADED'],
+    error: ['badge-neg', 'ERROR'],
+    idle: ['badge-neu', 'IDLE']
+  };
+  const cards = exStatus.venues.map(v => {
+    const [cls, lbl] = badgeMap[v.status] || ['badge-neu', String(v.status || 'UNKNOWN').toUpperCase()];
+    const lat = typeof v.latency_ms === 'number' && Number.isFinite(v.latency_ms) ? `${intFmt.format(v.latency_ms)} ms` : '—';
+    const mkts = typeof v.markets_count === 'number' && Number.isFinite(v.markets_count) ? `${intFmt.format(v.markets_count)} mkts` : '—';
+    const errAttr = v.error ? ` title="${esc(v.error)}"` : '';
+    return `<div class="venue-card"${errAttr}><div class="venue-card-head"><strong>${esc(v.name || v.id)}</strong><span class="badge ${cls}">${esc(lbl)}</span></div><div class="venue-card-meta"><span>${esc(v.category || 'Feed')}</span><span class="atlas-num">${esc(lat)} · ${esc(mkts)}</span></div></div>`;
+  }).join('');
+  const summaryMeta = `<div class="meta">${intFmt.format(exStatus.active_count ?? 0)} / ${intFmt.format(exStatus.total_count ?? exStatus.venues.length)} sources active · Updated: ${esc(stamp(exStatus.updated))} (Berlin)</div>`;
+  return panel('CONNECTED DATA SOURCES & EXCHANGES', `<div class="venue-grid">${cards}</div>${summaryMeta}`);
+}
+
+function cryptoMacroPanel(defi, opt) {
+  const btc = opt?.btc || null;
+  const eth = opt?.eth || null;
+  const flowUsd = defi?.stablecoin_change_7d_usd;
+  const flowPct = defi?.stablecoin_change_7d_pct;
+  const stableSub = (typeof flowUsd === 'number' && typeof flowPct === 'number')
+    ? `${signed(flowUsd, compactUsd)} (${signed(flowPct, pct)}) 7d · DeFiLlama`
+    : (defi ? 'DeFiLlama Aggregate' : 'DeFiLlama unavailable');
+  const tvlSub = defi?.top_chains?.length ? `${defi.top_chains.length} tracked chains · DeFiLlama` : 'DeFiLlama TVL';
+  const btcSub = btc
+    ? [
+        typeof btc.put_call_oi_ratio === 'number' ? `P/C OI ${n(btc.put_call_oi_ratio)}` : null,
+        typeof btc.dvol_change_24h === 'number' ? `24h ${signed(btc.dvol_change_24h)}` : null
+      ].filter(Boolean).join(' · ') || 'Deribit Implied Vol'
+    : 'Deribit unavailable';
+  const ethSub = eth
+    ? [
+        typeof opt?.total_options_oi_usd === 'number' ? `Options OI ${compactUsd(opt.total_options_oi_usd)}` : null,
+        typeof eth.put_call_oi_ratio === 'number' ? `P/C OI ${n(eth.put_call_oi_ratio)}` : null
+      ].filter(Boolean).join(' · ') || 'Deribit Implied Vol'
+    : 'Deribit unavailable';
+
+  const summaryTiles = tiles([
+    ['Global Stablecoin Supply', defi?.total_stablecoin_mcap_usd != null ? compactUsd(defi.total_stablecoin_mcap_usd) : 'N/A', stableSub],
+    ['Total DeFi TVL', defi?.total_defi_tvl_usd != null ? compactUsd(defi.total_defi_tvl_usd) : 'N/A', tvlSub],
+    ['Deribit BTC DVOL', btc?.dvol != null ? n(btc.dvol) : 'N/A', btcSub],
+    ['Deribit ETH DVOL', eth?.dvol != null ? n(eth.dvol) : 'N/A', ethSub]
+  ]);
+
+  const stableRows = (defi?.stablecoins || []).slice(0, 8);
+  const chainRows = (defi?.top_chains || []).slice(0, 8);
+
+  const stableBlock = `<div class="eco-subblock"><h3>Top Stablecoins</h3>${
+    stableRows.length
+      ? table(
+          ['Symbol', 'Market Cap', 'Share %', '7d Δ'],
+          stableRows.map(s => [
+            `<strong>${esc(s.symbol)}</strong>${s.name ? ` <small class="muted">${esc(s.name)}</small>` : ''}`,
+            compactUsd(s.mcap_usd),
+            pct(s.share_pct),
+            typeof s.change_7d_pct === 'number' ? signed(s.change_7d_pct, pct) : 'N/A'
+          ])
+        )
+      : fail('Stablecoin breakdown unavailable')
+  }</div>`;
+
+  const chainBlock = `<div class="eco-subblock"><h3>Top DeFi Chains TVL</h3>${
+    chainRows.length
+      ? table(
+          ['Chain', 'TVL (USD)', 'Share %'],
+          chainRows.map(c => [
+            `<strong>${esc(c.name)}</strong>`,
+            compactUsd(c.tvl_usd),
+            pct(c.share_pct)
+          ])
+        )
+      : fail('Chain TVL breakdown unavailable')
+  }</div>`;
+
+  const metaParts = [];
+  if (defi?.updated) metaParts.push(`DeFiLlama: ${esc(stamp(defi.updated))}`);
+  if (opt?.updated) metaParts.push(`Deribit: ${esc(stamp(opt.updated))}`);
+  const footerMeta = metaParts.length ? `<div class="meta">${metaParts.join(' · ')} (Berlin)</div>` : '';
+
+  return panel('CRYPTO MACRO & ON-CHAIN LIQUIDITY', `${summaryTiles}<div class="eco-crypto-grid">${stableBlock}${chainBlock}</div>${footerMeta}`);
+}
+
 async function render() {
   const token = ++version;
   const current = tab;
@@ -416,11 +515,16 @@ async function render() {
     let html = '';
     let draw = null;
     if (current === 'MKTS') {
-      let a, m;
+      let a, m, exStatus;
       if (bootCache && (Date.now() - bootCache.ts) < 5000) {
         a = bootCache.markets; m = bootCache.macroSummary; bootCache = null;
+        exStatus = await api('exchanges/status').catch(() => null);
       } else {
-        [a, m] = await Promise.all([api('markets'), api('macro?mode=summary')]);
+        [a, m, exStatus] = await Promise.all([
+          api('markets'),
+          api('macro?mode=summary'),
+          api('exchanges/status').catch(() => null)
+        ]);
       }
       lastMarkets = a;
       const rows = a.universe.filter(r => watch.includes(r.symbol));
@@ -441,7 +545,8 @@ async function render() {
           ['US 2s10s Spread (pp)', (m.spread ? signed(m.spread.value) : 'N/A') + invBadge, m.spread ? `${d(m.spread.date)} · FRED` : `${fail('DGS2 / DGS10 missing')}${meta(m.series.DGS2)}${meta(m.series.DGS10)}`],
           macroTile(m, 'CPIAUCSL', true),
           macroTile(m, 'CP0000EZ19M086NEST', true)
-        ]));
+        ]))
+        + venueStatusPanel(exStatus);
     } else if (current === 'QUOTE') {
       const a = await api('quote/' + encodeURIComponent(s));
       const q = a.summary;
@@ -454,7 +559,7 @@ async function render() {
         + `<button type="button" data-jump-tab="FA">FA</button>`
         + `<button type="button" data-jump-tab="NEWS">NEWS</button>`
         + `<button type="button" data-jump-tab="ALERT">ALERT</button>`
-        + `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(s)}">Open in Trade Desk ↗</a>`;
+        + `<a class="trade-jump" href="/charts?symbol=${encodeURIComponent(s)}">Open in Charts ↗</a>`;
       let pos52 = a.stats.high52_pos;
       if (pos52 == null && a.stats.high52 != null && a.stats.low52 != null && q.price != null && a.stats.high52 > a.stats.low52) {
         pos52 = Math.max(0, Math.min(100, ((q.price - a.stats.low52) / (a.stats.high52 - a.stats.low52)) * 100));
@@ -554,7 +659,11 @@ async function render() {
       );
       window._lastNewsRows = rows;
     } else if (current === 'ECO') {
-      const m = await api('macro?years=11');
+      const [m, defi, opt] = await Promise.all([
+        api('macro?years=11'),
+        api('exchanges/defi').catch(() => null),
+        api('exchanges/options').catch(() => null)
+      ]);
       const r = m.series;
       const defs = [
         ['rates', 'POLICY RATES · FED / ECB', ['DFF', 'ECBDFR']],
@@ -576,7 +685,8 @@ async function render() {
         (inverted ? '<p><span class="badge badge-neg">INVERTED · 2s10s &lt; 0</span></p>' : '')
         + '<div id="curve" class="chart"></div>'
         + ['DGS3MO', 'DGS2', 'DGS10'].map(k => (r[k].error ? fail(r[k].error) : `<small class="muted">${esc(r[k].name)}: ${d(r[k].data?.at(-1)?.date)}</small>`) + meta(r[k])).join('')
-      ) + '</div>';
+      ) + '</div>'
+        + cryptoMacroPanel(defi, opt);
       draw = () => {
         defs.forEach(([id, title, keys]) => chart(id, keys.map(k => setFrom(restrict(id === 'infl' ? r[k].yoy : r[k].data, 120), r[k].name))));
         const points = ['DGS3MO', 'DGS2', 'DGS10'].map((k, i) => ({ date: ['1 · 3M', '2 · 2Y', '3 · 10Y'][i], value: r[k].data?.at(-1)?.value }));
@@ -851,7 +961,7 @@ async function init() {
         symbol = matched;
         if (!qTab || !tabs.includes(qTab)) tab = 'QUOTE';
       } else {
-        $('message').textContent = `Ticker "${qSym.toUpperCase()}" is not in the Terminal universe — run ADD ${qSym.toUpperCase()} or open Trade Desk.`;
+        $('message').textContent = `Ticker "${qSym.toUpperCase()}" is not in the Terminal universe — run ADD ${qSym.toUpperCase()} or open Charts.`;
       }
     }
     nav();
