@@ -1,0 +1,480 @@
+.ov-shell {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 20px 20px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Page Header */
+.ov-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.ov-page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--accent);
+}
+
+.ov-page-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.ov-page-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ov-updated {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+/* Executive KPI Strip */
+.ov-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ov-kpi-card {
+  padding: 14px 16px;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.ov-kpi-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ov-kpi-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ov-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  line-height: 1.2;
+}
+
+.ov-kpi-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.ov-inline-action {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--info);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ov-inline-action:hover {
+  text-decoration: underline;
+}
+
+/* Main 68% / 32% Workspace Grid */
+.ov-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 68fr) minmax(320px, 32fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ov-col-main,
+.ov-col-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* Live Markets Board */
+.ov-markets-card {
+  overflow: hidden;
+}
+
+.ov-markets-head {
+  flex-wrap: wrap;
+}
+
+.ov-markets-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ov-markets-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ov-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.ov-search-box svg {
+  position: absolute;
+  left: 9px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ov-search-input {
+  width: 210px;
+  height: 30px;
+  padding-left: 28px;
+  font-size: 12px;
+}
+
+.ov-table-scroll {
+  max-height: 660px;
+  overflow-y: auto;
+}
+
+.ov-sym-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ov-tok-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--surface-active);
+  flex-shrink: 0;
+}
+
+.ov-tok-mono {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface-active);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.ov-sym-primary {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.ov-sym-secondary {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 210px;
+}
+
+.ov-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ov-empty-cell {
+  text-align: center;
+  padding: 28px 16px !important;
+  color: var(--text-muted);
+}
+
+/* Right Column: Wallet Card */
+.ov-wallet-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ov-wallet-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.ov-wallet-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ov-wallet-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ov-wallet-holdings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ov-holding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ov-holding-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ov-holding-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.ov-wallet-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Right Column: Signals */
+.ov-signals-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ov-signal-item {
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ov-signal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ov-signal-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ov-signal-rationale {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.ov-signal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* Right Column: Macro Benchmarks */
+.ov-head-link {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.ov-head-link:hover {
+  color: var(--text);
+}
+
+.ov-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ov-macro-tile {
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.ov-macro-tile:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.ov-macro-name {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ov-macro-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ov-macro-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ov-empty-inline {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 0;
+}
+
+/* Footer Workspace Cards */
+.ov-workspaces-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ov-ws-card {
+  padding: 16px;
+  gap: 8px;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.ov-ws-card:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.ov-ws-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ov-ws-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+
+.ov-ws-title {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ov-ws-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  flex: 1;
+}
+
+.ov-ws-cta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-top: 4px;
+}
+
+/* Responsive */
+@media (max-width: 1120px) {
+  .ov-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ov-grid {
+    grid-template-columns: 1fr;
+  }
+  .ov-workspaces-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .ov-shell {
+    padding: 14px 12px 28px;
+  }
+  .ov-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .ov-search-input {
+    width: 100%;
+  }
+}

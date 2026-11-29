@@ -3,6 +3,8 @@ from types import SimpleNamespace
 import pytest
 
 from atlas.jupiter import (
+    JUPITER_BASE,
+    JUPITER_LITE_BASE,
     JupiterClient,
     SOL_MINT,
     TOKENS_BY_MINT,
@@ -149,9 +151,182 @@ def test_wallet_balances_spl_and_token2022(monkeypatch):
     monkeypatch.setattr(jup.session, 'get', fake_get)
 
     res = jup.get_wallet_balances('11111111111111111111111111111111')
+    assert res['source'] == 'solana-rpc'
     syms = {b['symbol']: b for b in res['balances']}
     assert syms['SOL']['ui_amount'] == pytest.approx(2.5)
     assert syms['USDC']['program'] == 'spl'
     assert syms['NVDAx']['program'] == 'token2022'
     assert syms['NVDAx']['ui_amount'] == pytest.approx(3.5)
     assert res['total_usd'] == pytest.approx(2.5 * 70.0 + 500.0 + 3.5 * 150.0)
+
+
+def test_jupiter_lite_fallback_when_keyless(monkeypatch):
+    jup = JupiterClient()
+    calls = []
+
+    def fake_get(url, params=None, headers=None, timeout=10):
+        calls.append(url)
+        if url.startswith(JUPITER_BASE):
+            return _MockResp({'error': 'Unauthorized'}, status_code=401)
+        return _MockResp({SOL_MINT: {'usdPrice': 142.5, 'decimals': 9}}, status_code=200)
+
+    monkeypatch.delenv('JUPITER_API_KEY', raising=False)
+    monkeypatch.setattr(jup.session, 'get', fake_get)
+    prices = jup.get_prices([SOL_MINT])
+    assert prices[SOL_MINT]['usd_price'] == pytest.approx(142.5)
+    assert calls == [f'{JUPITER_BASE}/price/v3', f'{JUPITER_LITE_BASE}/price/v3']
+
+
+def test_jupiter_shield_ttl_cache(monkeypatch):
+    jup = JupiterClient()
+    custom_mint = 'RiskMint11111111111111111111111111111111111'
+    calls = []
+
+    def fake_get(url, params=None, headers=None, timeout=10):
+        calls.append((url, params))
+        return _MockResp({
+            'warnings': {
+                SOL_MINT: [],
+                custom_mint: [{'type': 'NOT_VERIFIED', 'message': 'Unverified token', 'severity': 'warning'}],
+            }
+        })
+
+    monkeypatch.setattr(jup.session, 'get', fake_get)
+    res1 = jup.get_shield([SOL_MINT, custom_mint])
+    assert res1['warnings'][SOL_MINT] == []
+    assert len(res1['warnings'][custom_mint]) == 1
+    assert res1['warnings'][custom_mint][0]['type'] == 'NOT_VERIFIED'
+    assert len(calls) == 1
+
+    # Second call within 60s TTL must hit cache
+    res2 = jup.get_shield([custom_mint, SOL_MINT])
+    assert res2['warnings'][custom_mint][0]['type'] == 'NOT_VERIFIED'
+    assert len(calls) == 1
+
+
+def test_dynamic_decimals_icons_and_quote_metadata(monkeypatch):
+    jup = JupiterClient()
+    dyn_mint = 'DynMint999999999999999999999999999999999999'
+    assert jup.get_decimals(dyn_mint) == 6
+
+    def fake_get(url, params=None, headers=None, timeout=10):
+        if '/ultra/v1/search' in url:
+            return _MockResp([
+                {
+                    'id': dyn_mint,
+                    'symbol': 'DYN9',
+                    'name': 'Dynamic Nine Token',
+                    'decimals': 9,
+                    'icon': 'https://cdn.example/dyn9.png',
+                    'tokenProgram': TOKEN_PROGRAM_LEGACY,
+                    'isVerified': True,
+                    'usdPrice': 2.5,
+                    'liquidity': 50000.0,
+                },
+                {
+                    'id': SOL_MINT,
+                    'symbol': 'SOL',
+                    'name': 'Solana',
+                    'decimals': 9,
+                    'icon': 'https://cdn.example/sol.png',
+                    'tokenProgram': TOKEN_PROGRAM_LEGACY,
+                    'isVerified': True,
+                    'usdPrice': 140.0,
+                    'liquidity': 1000000.0,
+                },
+            ])
+        if '/price/v3' in url:
+            return _MockResp({SOL_MINT: {'usdPrice': 140.0, 'decimals': 9}})
+        if '/ultra/v1/order' in url:
+            return _MockResp({
+                'inAmount': '1000000000',
+                'outAmount': '2000000000',
+                'inUsdValue': 140.0,
+                'outUsdValue': 5.0,
+                'priceImpactPct': '0.05',
+                'slippageBps': 50,
+                'feeBps': 10,
+                'prioritizationFeeLamports': 15000,
+                'signatureFeeLamports': 5000,
+                'rentFeeLamports': 2039280,
+                'router': 'iris',
+                'requestId': 'req-dyn',
+                'routePlan': [{'percent': 100.0, 'swapInfo': {'label': 'Raydium'}}],
+            })
+        return _MockResp({})
+
+    monkeypatch.setattr(jup.session, 'get', fake_get)
+    hits = jup.search_tokens(dyn_mint)
+    assert any(h['mint'] == dyn_mint and h['decimals'] == 9 for h in hits)
+    assert jup.get_decimals(dyn_mint) == 9
+
+    # Also ensure icon from _token_meta_cache flows to registry and quotes
+    jup.search_tokens(SOL_MINT)
+    reg = jup.get_registry_with_prices(category='crypto')
+    sol_entry = next(x for x in reg if x['mint'] == SOL_MINT)
+    assert sol_entry['icon'] == 'https://cdn.example/sol.png'
+
+    quote = jup.get_quote(SOL_MINT, dyn_mint, 1_000_000_000)
+    assert quote['in_symbol'] == 'SOL'
+    assert quote['out_symbol'] == 'DYN9'
+    assert quote['in_icon'] == 'https://cdn.example/sol.png'
+    assert quote['out_icon'] == 'https://cdn.example/dyn9.png'
+    assert quote['prioritization_fee_lamports'] == 15000
+    assert quote['signature_fee_lamports'] == 5000
+    assert quote['rent_fee_lamports'] == 2039280
+
+
+def test_wallet_balances_fallback_to_jupiter_ultra_on_429(monkeypatch):
+    jup = JupiterClient()
+    nvdax_mint = TOKENS_BY_SYMBOL['NVDAX']['mint']
+    wallet = '11111111111111111111111111111111'
+
+    def fake_post(url, json=None, headers=None, timeout=12):
+        return _MockResp({'error': 'Too Many Requests'}, status_code=429)
+
+    def fake_get(url, params=None, headers=None, timeout=10):
+        if f'/ultra/v1/holdings/{wallet}' in url:
+            return _MockResp({
+                'amount': '1500000000',
+                'uiAmount': 1.5,
+                'tokens': {
+                    USDC_MINT: [{
+                        'account': 'AccUSDC',
+                        'amount': '250000000',
+                        'uiAmount': 250.0,
+                        'decimals': 6,
+                        'programId': TOKEN_PROGRAM_LEGACY,
+                    }],
+                    nvdax_mint: [{
+                        'account': 'AccNVDAx',
+                        'amount': '200000000',
+                        'uiAmount': 2.0,
+                        'decimals': 8,
+                        'programId': TOKEN_PROGRAM_2022,
+                    }],
+                },
+            })
+        if '/price/v3' in url:
+            return _MockResp({
+                SOL_MINT: {'usdPrice': 100.0, 'priceChange24h': 2.5},
+                USDC_MINT: {'usdPrice': 1.0, 'priceChange24h': 0.0},
+                nvdax_mint: {'usdPrice': 150.0, 'priceChange24h': 1.5},
+            })
+        return _MockResp({})
+
+    monkeypatch.setattr(jup.session, 'post', fake_post)
+    monkeypatch.setattr(jup.session, 'get', fake_get)
+
+    res = jup.get_wallet_balances(wallet)
+    assert res['source'] == 'jupiter-ultra'
+    assert res['errors'] == []
+    syms = {b['symbol']: b for b in res['balances']}
+    assert syms['SOL']['program'] == 'native'
+    assert syms['SOL']['ui_amount'] == pytest.approx(1.5)
+    assert syms['USDC']['program'] == 'spl'
+    assert syms['USDC']['ui_amount'] == pytest.approx(250.0)
+    assert syms['NVDAx']['program'] == 'token2022'
+    assert syms['NVDAx']['category'] == 'xstock'
+    assert syms['NVDAx']['ui_amount'] == pytest.approx(2.0)
+    assert 'icon' in syms['NVDAx']
+    assert res['total_usd'] == pytest.approx(1.5 * 100.0 + 250.0 + 2.0 * 150.0)

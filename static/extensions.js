@@ -10,15 +10,21 @@ let calQuery = '';
 const newTabs = ['PORT', 'SCAN', 'ALERT', 'CAL'];
 const opt = (items, selected) => items.map(([v, l]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const instrumentOptions = (selected, holdings = false) => opt(universe.filter(t => !holdings || ['Aktie', 'ETF', 'Krypto', 'Rohstoff'].includes(t.type)).map(t => [t.symbol, t.symbol + ' · ' + t.name]), selected);
-const money = x => x == null ? 'n. v.' : n(x) + ' €';
-const moneyUsd = x => x == null ? 'n. v.' : '$' + n(x);
-const numberText = x => x == null ? '' : String(x).replace('.', ',');
+const money = x => x == null ? 'N/A' : '€' + n(x);
+const moneyUsd = x => {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return 'N/A';
+  const abs = Math.abs(x);
+  if (abs > 0 && abs < 0.01) return '$' + x.toFixed(6);
+  if (abs > 0 && abs < 1) return '$' + x.toFixed(4);
+  return '$' + n(x);
+};
+const numberText = x => x == null ? '' : String(x);
 
 function parseInput(v) {
   const raw = String(v).trim();
-  if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(raw)) throw Error('Bitte eine gültige Zahl ohne Tausendertrennzeichen eingeben.');
+  if (!/^(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(raw)) throw Error('Enter a valid number without thousand separators.');
   const x = Number(raw.replace(',', '.'));
-  if (!Number.isFinite(x)) throw Error('Ungültige Zahl');
+  if (!Number.isFinite(x)) throw Error('Invalid number');
   return x;
 }
 
@@ -36,7 +42,7 @@ function field(label, html) { return `<label class="xfield"><span>${esc(label)}<
 function selectField(label, name, options) { return field(label, `<select name="${name}">${options}</select>`); }
 function inputField(label, name, value = '', required = true) { return field(label, `<input name="${name}" inputmode="decimal" value="${esc(value)}" ${required ? 'required' : ''} autocomplete="off">`); }
 
-const extensionRefresh = '<div class="toolbar"><button data-x="refresh">AKTUALISIEREN</button><small>Zeigt die zuletzt in SQLite gespeicherten Daten.</small></div>';
+const extensionRefresh = '<div class="toolbar"><button data-x="refresh">Refresh View</button><small class="muted">Displays the latest persisted SQLite data.</small></div>';
 
 function guessCurrency(sym) {
   const fromMarkets = lastMarkets?.universe?.find(r => r.symbol === sym)?.currency;
@@ -54,15 +60,15 @@ function berlinIsoDate(offsetDays = 0) {
 function calendarRowsHtml(events) {
   const q = calQuery.trim().toLowerCase();
   const filtered = events.filter(r => !q || (r.title || '').toLowerCase().includes(q) || (r.source || '').toLowerCase().includes(q));
-  if (!filtered.length) return '<p>Keine passenden Termine im gewählten Zeitraum.</p>';
+  if (!filtered.length) return '<p class="muted">No matching events in the selected window.</p>';
   const todayIso = berlinIsoDate(0);
   const weekIso = berlinIsoDate(7);
-  return table(['Datum', 'Uhrzeit Berlin', 'Veröffentlichung (Originaltitel)', 'Quelle'], filtered.map(r => {
+  return table(['Date', 'Berlin Time', 'Release', 'Source'], filtered.map(r => {
     const isToday = r.date === todayIso;
     const isWeek = !isToday && r.date > todayIso && r.date <= weekIso;
-    const badge = isToday ? ' <span class="badge badge-warn">HEUTE</span>' : (isWeek ? ' <span class="badge badge-info">DIESE WOCHE</span>' : '');
+    const badge = isToday ? ' <span class="badge badge-warn">TODAY</span>' : (isWeek ? ' <span class="badge badge-info">THIS WEEK</span>' : '');
     const rowCls = isToday ? 'cal-today' : (isWeek ? 'cal-week' : '');
-    const timeStr = r.time ? new Intl.DateTimeFormat('de-DE', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(new Date(r.time)) : 'Keine Uhrzeit angegeben';
+    const timeStr = r.time ? new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(r.time)) : 'Time TBD';
     return [`<span data-row-cls="${rowCls}">${d(r.date)}</span>${badge}`, timeStr, esc(r.title), `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.source)} ↗</a>`];
   }));
 }
@@ -80,84 +86,142 @@ function perfCell(val) {
   return `<span class="badge ${val > 0 ? 'badge-pos' : val < 0 ? 'badge-neg' : 'badge-neu'} ${cls}">${val > 0 ? '+' : ''}${pct(val)}</span>`;
 }
 
+function programLabel(prog) {
+  if (prog === 'native') return '<span class="badge badge-info">Native SOL</span>';
+  if (prog === 'token-2022') return '<span class="badge badge-warn">Token-2022</span>';
+  return '<span class="badge badge-neu">SPL</span>';
+}
+
+function renderSolanaWalletBody() {
+  const w = window.AtlasWallet?.getState?.() || { connected: false, mode: 'disconnected', balances: [] };
+  if (!w.connected || !w.address) {
+    return `
+      <div class="port-wallet-empty">
+        <p>Connect Phantom, Solflare, Backpack, or Jupiter via Wallet Standard, or track any Base58 Solana public address in Watch-Only mode to inspect live SOL, SPL, and Token-2022 holdings.</p>
+        <div class="port-wallet-actions">
+          <button type="button" class="atlas-btn atlas-btn-primary" data-x="connect-wallet">Connect Solana Wallet</button>
+          <a class="trade-jump" href="/trade">Open Trade Desk ↗</a>
+        </div>
+      </div>
+    `;
+  }
+
+  const isWatch = w.mode === 'watch';
+  const shortAddr = window.AtlasWallet?.shortAddress?.(w.address) || w.address;
+  const modeBadge = isWatch
+    ? '<span class="badge badge-info">Watch-Only</span>'
+    : `<span class="badge badge-pos">${esc(w.walletName || 'Connected')}</span>`;
+  const totalStr = w.loadingBalances
+    ? 'Loading…'
+    : (typeof w.totalUsd === 'number' ? moneyUsd(w.totalUsd) : 'N/A');
+  const balances = Array.isArray(w.balances) ? w.balances : [];
+  const rowsHtml = balances.length
+    ? table(
+      ['Token', 'Program', 'Balance', 'Price (USD)', 'Value (USD)', '24h', 'Action'],
+      balances.map(b => {
+        const sym = b.symbol || (b.mint ? b.mint.slice(0, 6) : 'TOKEN');
+        const tradeHref = sym === 'USDC' ? '/trade' : `/trade?symbol=${encodeURIComponent(sym)}`;
+        const tradeText = sym === 'USDC' ? 'Trade Desk ↗' : `Trade ${esc(sym)} ↗`;
+        return [
+          `<strong>${esc(sym)}</strong>${b.name ? ` <small class="muted">${esc(b.name)}</small>` : ''}`,
+          programLabel(b.program),
+          esc(new Intl.NumberFormat('en-US', { maximumFractionDigits: 6 }).format(Number(b.ui_amount || 0))),
+          moneyUsd(b.usd_price),
+          moneyUsd(b.usd_value),
+          typeof b.change_24h === 'number' ? signed(b.change_24h, pct) : '<span class="muted">—</span>',
+          `<a class="trade-jump" href="${tradeHref}">${tradeText}</a>`
+        ];
+      })
+    )
+    : `<p class="muted">${w.loadingBalances ? 'Fetching on-chain SOL, SPL & Token-2022 balances…' : 'No non-zero SPL or Token-2022 balances detected.'}</p>`;
+
+  return `
+    <div class="port-wallet-head-meta">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="atlas-num" title="${esc(w.address)}" style="font-weight:600;">${esc(shortAddr)}</span>
+        ${modeBadge}
+        <small class="muted">${w.balanceSource ? `Source: ${esc(w.balanceSource)}` : 'Solana Mainnet'}</small>
+      </div>
+      <div class="port-wallet-actions">
+        <button type="button" data-x="wallet-refresh"${w.loadingBalances ? ' disabled' : ''}>${w.loadingBalances ? 'Syncing…' : 'Refresh Balances'}</button>
+        <button type="button" data-x="connect-wallet">Switch / Manage</button>
+        <a class="trade-jump" href="/trade">Trade Desk ↗</a>
+      </div>
+    </div>
+    ${tiles([
+      ['Solana Equity (USD)', totalStr, isWatch ? 'Watch-Only address' : 'Live Jupiter Price v3'],
+      ['Detected Assets', String(balances.length), 'SOL / SPL / Token-2022'],
+      ['Execution Mode', isWatch ? 'Read-Only' : 'Signing Ready', isWatch ? 'Connect extension to sign' : 'Local browser signing']
+    ])}
+    ${w.error ? fail(w.error) : ''}
+    <div style="margin-top:12px;">${rowsHtml}</div>
+  `;
+}
+
+function updateSolanaWalletPanel() {
+  const host = $('port-solana-wallet-body');
+  if (host) host.innerHTML = renderSolanaWalletBody();
+}
+
 async function renderExtension(current) {
   if (current === 'PORT') {
-    const [a, paper] = await Promise.all([
-      api('portfolio'),
-      api('trading/paper/account').catch(() => null),
-    ]);
+    const a = await api('portfolio');
     const edit = a.holdings.find(h => h.id === holdingEdit);
     const selected = edit?.symbol || symbol;
-    const form = `<form id="holding-form" class="xform">${selectField('Wertpapier', 'symbol', instrumentOptions(selected, true))}${inputField('Stückzahl', 'quantity', numberText(edit?.quantity))}${inputField('Gesamter Einstand in EUR', 'cost_eur', numberText(edit?.cost_eur))}<button type="submit">${edit ? 'ÄNDERUNGEN SPEICHERN' : 'POSITION HINZUFÜGEN'}</button>${edit ? '<button type="button" data-x="cancel-edit">ABBRECHEN</button>' : ''}</form>`;
+    const form = `<form id="holding-form" class="xform">${selectField('Instrument', 'symbol', instrumentOptions(selected, true))}${inputField('Quantity', 'quantity', numberText(edit?.quantity))}${inputField('Total Cost Basis (EUR)', 'cost_eur', numberText(edit?.cost_eur))}<button type="submit">${edit ? 'Save Changes' : 'Add Position'}</button>${edit ? '<button type="button" data-x="cancel-edit">Cancel</button>' : ''}</form>`;
     let allocPanel = '';
     if (a.complete && a.holdings.length && a.value_eur > 0) {
       const byWeight = [...a.holdings].sort((x, y) => (y.weight_pct || 0) - (x.weight_pct || 0));
-      allocPanel = panel('DEPOT-ALLOKATION', '<div class="alloc-list">' + byWeight.map(h => {
+      allocPanel = panel('EUR PORTFOLIO ALLOCATION', '<div class="alloc-list">' + byWeight.map(h => {
         const w = Math.max(0, Math.min(100, h.weight_pct || 0));
         return `<div class="alloc-row"><div class="alloc-head"><span><strong>${esc(h.symbol)}</strong> · ${money(h.value_eur)}</span><span>${pct(h.weight_pct)}</span></div><div class="bar"><span style="width:${w.toFixed(1)}%"></span></div></div>`;
       }).join('') + '</div>');
     }
-    const jupPanel = paper ? panel(
-      'JUPITER PAPER-KONTO · SOLANA & xSTOCKS (USD)',
-      tiles([
-        ['Gesamtwert USD', moneyUsd(paper.equity_usd), 'Live Jupiter Price v3'],
-        ['Cash USDC', moneyUsd(paper.cash_usdc), 'Verfügbar für Swaps'],
-        ['Paper G/V', signed(paper.total_pnl_usd, moneyUsd), signed(paper.total_pnl_pct, pct)],
-      ])
-      + (paper.positions?.length ? table(
-        ['Token', 'Menge', 'Ø Einstand', 'Live USD', 'Marktwert', 'G/V', 'Aktion'],
-        paper.positions.map(p => [
-          esc(p.symbol),
-          esc(new Intl.NumberFormat('de-DE', { maximumFractionDigits: 6 }).format(p.amount)),
-          moneyUsd(p.avg_cost_usd),
-          moneyUsd(p.live_price_usd),
-          moneyUsd(p.usd_value),
-          signed(p.pnl_usd, moneyUsd),
-          p.symbol === 'USDC' ? '<a class="trade-jump" href="/trade">TRADING DESK ↗</a>' : `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(p.symbol)}">TRADE ${esc(p.symbol)} ↗</a>`,
-        ])
-      ) : '')
-    ) : '';
+
+    const solanaPanel = `<section class="panel" id="port-solana-wallet-panel"><h2>CONNECTED SOLANA WALLET · ON-CHAIN BALANCES</h2><div id="port-solana-wallet-body">${renderSolanaWalletBody()}</div></section>`;
 
     return extensionRefresh
-      + panel('DEPOT · EUR', a.holdings.length ? tiles([
-        ['Einstand gesamt', money(a.cost_eur), 'Eigene Eingaben'],
-        ['Marktwert · verzögert', money(a.value_eur), a.complete ? 'Alle Positionen bewertet' : 'Mindestens eine Bewertung fehlt'],
-        ['Unrealisierter Gewinn / Verlust', signed(a.gain_eur, money), signed(a.gain_pct, pct)]
-      ]) : '<p>Noch keine Positionen erfasst. Füge deine tatsächlichen Bestände hinzu.</p>')
-      + jupPanel
+      + `<div class="port-grid">`
+      + panel('EUR PORTFOLIO TRACKER', a.holdings.length ? tiles([
+        ['Total Cost Basis', money(a.cost_eur), 'Manual entries'],
+        ['Market Value · Delayed', money(a.value_eur), a.complete ? 'All holdings valued' : 'At least one quote missing'],
+        ['Unrealized P&L', signed(a.gain_eur, money), signed(a.gain_pct, pct)]
+      ]) : '<p class="muted">No EUR positions recorded yet. Add your holdings below.</p>')
+      + solanaPanel
+      + `</div>`
       + allocPanel
-      + panel(edit ? 'POSITION BEARBEITEN' : 'POSITION ERFASSEN', form + '<p class="muted">Unterstützt Aktien, ETFs, Krypto und Rohstoffe.</p>')
-      + panel('BESTÄNDE · VERZÖGERTE KURSE', a.holdings.length ? table(
-        ['Ticker', 'Stück', 'Einstand EUR', 'Ø Einstand/Stk.', 'Kurs / Währung', 'Marktwert EUR', 'G/V EUR', 'G/V %', 'Gewicht', 'Quelle / Stand', 'Aktion'],
+      + panel(edit ? 'EDIT EUR POSITION' : 'ADD EUR POSITION', form + '<p class="muted">Supports Equities, ETFs, Crypto, and Commodities.</p>')
+      + panel('HOLDINGS · DELAYED QUOTES', a.holdings.length ? table(
+        ['Ticker', 'Qty', 'Cost (EUR)', 'Avg Cost', 'Price / CCY', 'Value (EUR)', 'P&L (EUR)', 'P&L %', 'Weight', 'Source / Updated', 'Action'],
         a.holdings.map(h => [
           `<button data-quote="${esc(h.symbol)}">${esc(h.symbol)}</button>`,
-          esc(new Intl.NumberFormat('de-DE', { maximumFractionDigits: 8 }).format(h.quantity)),
+          esc(new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 }).format(h.quantity)),
           money(h.cost_eur),
-          h.quantity > 0 ? money(h.cost_eur / h.quantity) : 'n. v.',
-          n(h.price) + ' ' + esc(h.currency || 'n. v.'),
+          h.quantity > 0 ? money(h.cost_eur / h.quantity) : 'N/A',
+          n(h.price) + ' ' + esc(h.currency || 'N/A'),
           money(h.value_eur),
           signed(h.gain_eur, money),
           signed(h.gain_pct, pct),
           pct(h.weight_pct),
           quoteMeta(h) + (h.valuation_error && !h.error ? fail(h.valuation_error) : ''),
-          `<button data-x="edit-holding" data-id="${h.id}">BEARBEITEN</button> <button data-x="delete-holding" data-id="${h.id}">LÖSCHEN</button>`
+          `<button data-x="edit-holding" data-id="${h.id}">Edit</button> <button data-x="delete-holding" data-id="${h.id}">Delete</button>`
         ])
-      ) : '<p>Keine Bestände.</p>')
-      + panel('WÄHRUNGSUMRECHNUNG · EUR/USD', a.fx.price ? `<p>1 EUR = ${new Intl.NumberFormat('de-DE', { minimumFractionDigits: 4, maximumFractionDigits: 6 }).format(a.fx.price)} USD · ${d(a.fx.date)}</p>` : fail(a.fx.error || 'Kein Wechselkurs'), a.fx);
+      ) : '<p class="muted">No holdings recorded.</p>')
+      + panel('FX CONVERSION · EUR/USD', a.fx.price ? `<p>1 EUR = ${new Intl.NumberFormat('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 }).format(a.fx.price)} USD · ${d(a.fx.date)}</p>` : fail(a.fx.error || 'Exchange rate unavailable'), a.fx);
   }
 
   if (current === 'SCAN') {
     const a = await api('screener');
     const metrics = [
-      ['day', 'Tagesänderung (%)'],
-      ['month', '21 Handelstage (%)'],
-      ['year', '252 Handelstage (%)'],
-      ['volatility', 'Volatilität p.a. (%)'],
-      ['ma200_pct', 'Abstand GD200 (%)'],
-      ['net_margin', 'Nettomarge (%)'],
-      ['gross_margin', 'Bruttomarge (%)']
+      ['day', 'Daily Change (%)'],
+      ['month', '21 Trading Days (%)'],
+      ['year', '252 Trading Days (%)'],
+      ['volatility', 'Volatility p.a. (%)'],
+      ['ma200_pct', 'Dist. to MA200 (%)'],
+      ['net_margin', 'Net Margin (%)'],
+      ['gross_margin', 'Gross Margin (%)']
     ];
-    const f = `<form id="screen-form" class="xform">${selectField('Region', 'region', opt([['ALL', 'Alle'], ['US', 'USA'], ['DE', 'Deutschland'], ['CRYPTO', 'Krypto 24/7']], screenState.region))}${selectField('Typ', 'type', opt([['ALL', 'Alle'], ['Aktie', 'Aktien'], ['ETF', 'ETFs'], ['Krypto', 'Krypto'], ['Rohstoff', 'Rohstoffe'], ['Index', 'Indizes']], screenState.type))}${selectField('Universum', 'scope', opt([['ALL', 'Alle Ticker'], ['WATCH', 'Watchlist']], screenState.scope))}${selectField('Kennzahl', 'metric', opt(metrics, screenState.metric))}${inputField('Minimum', 'min', screenState.min, false)}${inputField('Maximum', 'max', screenState.max, false)}${selectField('Sortierung', 'order', opt([['desc', 'Absteigend'], ['asc', 'Aufsteigend']], screenState.order))}<button type="submit">FILTER ANWENDEN</button><button type="button" data-x="reset-screen">ZURÜCKSETZEN</button></form>`;
+    const f = `<form id="screen-form" class="xform">${selectField('Region', 'region', opt([['ALL', 'All'], ['US', 'United States'], ['DE', 'Germany'], ['CRYPTO', 'Crypto 24/7']], screenState.region))}${selectField('Asset Type', 'type', opt([['ALL', 'All'], ['Aktie', 'Equities'], ['ETF', 'ETFs'], ['Krypto', 'Crypto'], ['Rohstoff', 'Commodities'], ['Index', 'Indices']], screenState.type))}${selectField('Universe', 'scope', opt([['ALL', 'All Tickers'], ['WATCH', 'Watchlist']], screenState.scope))}${selectField('Metric', 'metric', opt(metrics, screenState.metric))}${inputField('Min', 'min', screenState.min, false)}${inputField('Max', 'max', screenState.max, false)}${selectField('Order', 'order', opt([['desc', 'Descending'], ['asc', 'Ascending']], screenState.order))}<button type="submit">Apply Filters</button><button type="button" data-x="reset-screen">Reset</button></form>`;
     const toBound = v => v === '' ? null : Number(v.replace(',', '.'));
     const lo = toBound(screenState.min);
     const hi = toBound(screenState.max);
@@ -171,45 +235,45 @@ async function renderExtension(current) {
       if (vx == null) return 1;
       if (vy == null) return -1;
       if (typeof vx === 'number' && typeof vy === 'number') return (vx - vy) * (sortDir === 'asc' ? 1 : -1);
-      return String(vx).localeCompare(String(vy), 'de') * (sortDir === 'asc' ? 1 : -1);
+      return String(vx).localeCompare(String(vy), 'en') * (sortDir === 'asc' ? 1 : -1);
     });
     const scol = (key, label) => ({ table: 'scan', key, label, sorted: sortKey === key, dir: sortDir });
     return extensionRefresh
-      + panel('MULTI-ASSET SCREENER', f + `<p class="muted">${filtered.length} von ${base.length} Titeln · ${base.filter(r => r[k] == null).length} ohne gewählte Kennzahl.</p>`)
-      + panel('ERGEBNISSE · VERZÖGERT', filtered.length ? table(
-        [scol('symbol', 'Ticker'), scol('name', 'Name'), scol('price', 'Kurs'), 'Währung', scol('day', 'Tag'), scol('month', '21 HT'), scol('year', '252 HT'), scol('volatility', 'Vola p.a.'), scol('ma200_pct', 'Abstand GD200'), scol('net_margin', 'Netto-M.'), scol('gross_margin', 'Brutto-M.'), 'Kursquelle / Stand', 'FA-Quelle / Stand'],
+      + panel('MULTI-ASSET SCREENER', f + `<p class="muted">${filtered.length} of ${base.length} instruments · ${base.filter(r => r[k] == null).length} missing selected metric.</p>`)
+      + panel('RESULTS · DELAYED', filtered.length ? table(
+        [scol('symbol', 'Ticker'), scol('name', 'Name'), scol('price', 'Price'), 'CCY', scol('day', '1D'), scol('month', '21D'), scol('year', '252D'), scol('volatility', 'Vol p.a.'), scol('ma200_pct', 'vs MA200'), scol('net_margin', 'Net M.'), scol('gross_margin', 'Gross M.'), 'Price Source / Updated', 'FA Source / Updated'],
         filtered.map(r => [
           `<button data-quote="${esc(r.symbol)}">${esc(r.symbol)}</button>`,
-          esc(r.name), n(r.price), esc(r.currency || 'n. v.'),
+          esc(r.name), n(r.price), esc(r.currency || 'N/A'),
           ...['day', 'month', 'year', 'volatility', 'ma200_pct', 'net_margin', 'gross_margin'].map(m => perfCell(r[m])),
           quoteMeta(r),
-          esc(r.fund_source || 'n. v.') + ' · ' + esc(stamp(r.fund_updated)) + ' · ' + d(r.fund_date) + (r.fund_error && r.type === 'Aktie' ? fail(r.fund_error) : '')
+          esc(r.fund_source || 'N/A') + ' · ' + esc(stamp(r.fund_updated)) + ' · ' + d(r.fund_date) + (r.fund_error && r.type === 'Aktie' ? fail(r.fund_error) : '')
         ])
-      ) : '<p>Keine Treffer für diese Filter.</p>');
+      ) : '<p class="muted">No instruments match these filters.</p>');
   }
 
   if (current === 'ALERT') {
     const a = await api('alerts');
     const defaultCur = guessCurrency(symbol);
-    const f = `<form id="alert-form" class="xform">${selectField('Ticker', 'symbol', instrumentOptions(symbol))}${selectField('Bedingung', 'direction', opt([['above', 'Kurs ≥ Schwelle'], ['below', 'Kurs ≤ Schwelle']], 'above'))}${inputField('Kursschwelle', 'target')}${selectField('Kurswährung', 'currency', opt([['USD', 'USD'], ['EUR', 'EUR']], defaultCur))}<button type="submit">ALARM ANLEGEN</button></form>`;
+    const f = `<form id="alert-form" class="xform">${selectField('Ticker', 'symbol', instrumentOptions(symbol))}${selectField('Condition', 'direction', opt([['above', 'Price ≥ Target'], ['below', 'Price ≤ Target']], 'above'))}${inputField('Target Price', 'target')}${selectField('Currency', 'currency', opt([['USD', 'USD'], ['EUR', 'EUR']], defaultCur))}<button type="submit">Create Alert</button></form>`;
     return extensionRefresh
-      + panel('KURSALARM · ANLEGEN', f)
-      + panel(`KURSALARME · ${a.unread} NEU`, a.alerts.length ? table(
-        ['Ticker', 'Bedingung', 'Schwelle', 'Letzter Kurs', 'Abstand', 'Status', 'Auslösung', 'Quelle / Stand', 'Aktion'],
+      + panel('CREATE PRICE ALERT', f)
+      + panel(`PRICE ALERTS · ${a.unread} UNREAD`, a.alerts.length ? table(
+        ['Ticker', 'Condition', 'Target', 'Last Price', 'Distance', 'Status', 'Triggered', 'Source / Updated', 'Action'],
         a.alerts.map(r => {
           const p = r.quote?.price;
           const sameCur = !r.quote?.currency || r.quote.currency === r.currency;
           const dist = (typeof p === 'number' && p > 0 && typeof r.target === 'number' && sameCur) ? ((r.target / p) - 1) * 100 : null;
           return [
             esc(r.symbol), r.direction === 'above' ? '≥' : '≤', n(r.target) + ' ' + esc(r.currency), n(p) + ' ' + esc(r.quote.currency || ''),
-            dist == null ? 'n. v.' : signed(dist, pct),
-            r.triggered ? `<span class="${r.acknowledged ? 'muted' : 'pos'}">${r.acknowledged ? 'Bestätigt' : 'AUSGELÖST'}</span>` : 'Aktiv',
-            r.triggered ? `${stamp(r.triggered)} · ${n(r.trigger_price)} · Kursdatum ${d(r.trigger_date)}` : '—',
+            dist == null ? 'N/A' : signed(dist, pct),
+            r.triggered ? `<span class="${r.acknowledged ? 'muted' : 'pos'}">${r.acknowledged ? 'Acknowledged' : 'TRIGGERED'}</span>` : 'Active',
+            r.triggered ? `${stamp(r.triggered)} · ${n(r.trigger_price)} · Quote ${d(r.trigger_date)}` : '—',
             quoteMeta(r.quote) + (r.error && !r.quote.error ? fail(r.error) : ''),
-            `${r.triggered && !r.acknowledged ? `<button data-x="ack-alert" data-id="${r.id}">BESTÄTIGEN</button> ` : ''}<button data-x="delete-alert" data-id="${r.id}">LÖSCHEN</button>`
+            `${r.triggered && !r.acknowledged ? `<button data-x="ack-alert" data-id="${r.id}">Acknowledge</button> ` : ''}<button data-x="delete-alert" data-id="${r.id}">Delete</button>`
           ];
         })
-      ) : '<p>Noch keine Kursalarme angelegt.</p>');
+      ) : '<p class="muted">No price alerts configured.</p>');
   }
 
   if (current === 'CAL') {
@@ -218,15 +282,22 @@ async function renderExtension(current) {
     const links = Object.entries(a.links).map(([name, url]) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(name)} ↗</a>`).join(' · ');
     setTimeout(applyRowClasses, 0);
     return extensionRefresh
-      + panel('WIRTSCHAFTSKALENDER · EUROPE/BERLIN', `<div class="toolbar">${[7, 14, 30, 90].map(v => `<button data-x="calendar-days" data-id="${v}" class="${v === calendarDays ? 'active' : ''}">${v} TAGE</button>`).join('')}<input id="cal-filter" class="search-input" type="search" placeholder="Termine filtern…" value="${esc(calQuery)}"></div><p>${d(a.start)} – ${d(a.end)} · ${a.events.length} veröffentlichte Termine</p>` + Object.values(a.sources).map(r => (r.error ? fail(r.error) : '') + meta(r)).join(''))
-      + panel('GEPLANTE VERÖFFENTLICHUNGEN · USA', `<div id="cal-list">${a.events.length ? calendarRowsHtml(a.events) : '<p>Keine Termine im gewählten Zeitraum.</p>'}</div>`)
-      + panel('WEITERE AMTLICHE KALENDER', `<p>${links}</p>`);
+      + panel('ECONOMIC CALENDAR · EUROPE/BERLIN', `<div class="toolbar">${[7, 14, 30, 90].map(v => `<button data-x="calendar-days" data-id="${v}" class="${v === calendarDays ? 'active' : ''}">${v} Days</button>`).join('')}<input id="cal-filter" class="search-input" type="search" placeholder="Filter events…" value="${esc(calQuery)}"></div><p class="muted">${d(a.start)} – ${d(a.end)} · ${a.events.length} scheduled releases</p>` + Object.values(a.sources).map(r => (r.error ? fail(r.error) : '') + meta(r)).join(''))
+      + panel('SCHEDULED RELEASES · US MACRO', `<div id="cal-list">${a.events.length ? calendarRowsHtml(a.events) : '<p class="muted">No releases in the selected window.</p>'}</div>`)
+      + panel('OFFICIAL CALENDAR REFERENCES', `<p>${links}</p>`);
   }
 
-  throw Error('Unbekannte Ansicht');
+  throw Error('Unknown view');
 }
 
 function attachExtensions() {
+  if (window.AtlasWallet?.subscribe) {
+    window.AtlasWallet.subscribe(updateSolanaWalletPanel);
+  } else {
+    window.addEventListener('atlas:wallet-changed', updateSolanaWalletPanel);
+    window.addEventListener('atlas:balances-updated', updateSolanaWalletPanel);
+  }
+
   for (const event of ['input', 'change']) {
     $('main').addEventListener(event, e => { if (e.target.closest('.xform')) extensionDirty = true; });
   }
@@ -263,17 +334,17 @@ function attachExtensions() {
       if (f.id === 'screen-form') {
         for (const k of ['min', 'max']) {
           v[k] = v[k].trim();
-          if (v[k] && !/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(v[k])) throw Error('Filtergrenze ungültig');
+          if (v[k] && !/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(v[k])) throw Error('Invalid filter bound');
         }
-        if (v.min && v.max && Number(v.min.replace(',', '.')) > Number(v.max.replace(',', '.'))) throw Error('Minimum ist größer als Maximum');
+        if (v.min && v.max && Number(v.min.replace(',', '.')) > Number(v.max.replace(',', '.'))) throw Error('Min cannot exceed Max');
         screenState = v; scanSort = null;
       }
       extensionDirty = false;
-      $('message').textContent = f.id === 'screen-form' ? 'Filter angewendet.' : 'Gespeichert.';
+      $('message').textContent = f.id === 'screen-form' ? 'Filters applied.' : 'Saved.';
       render();
       await alertStatus();
     } catch (err) {
-      $('message').textContent = 'Fehler: ' + err.message;
+      $('message').textContent = 'Error: ' + err.message;
     } finally {
       submit.disabled = false;
     }
@@ -293,16 +364,22 @@ function attachExtensions() {
     const id = Number(b.dataset.id);
     try {
       switch (b.dataset.x) {
+        case 'connect-wallet':
+          window.AtlasWallet?.openModal?.();
+          return;
+        case 'wallet-refresh':
+          await window.AtlasWallet?.refreshBalances?.();
+          return;
         case 'refresh': extensionDirty = false; break;
         case 'edit-holding': holdingEdit = id; break;
         case 'cancel-edit': holdingEdit = null; extensionDirty = false; break;
         case 'delete-holding':
-          if (!confirm('Depotposition wirklich löschen?')) return;
+          if (!confirm('Delete this portfolio holding?')) return;
           await req('portfolio/' + id, 'DELETE');
           if (holdingEdit === id) holdingEdit = null;
           break;
         case 'delete-alert':
-          if (!confirm('Kursalarm löschen?')) return;
+          if (!confirm('Delete this price alert?')) return;
           await req('alerts/' + id, 'DELETE');
           break;
         case 'ack-alert': await req('alerts/' + id + '/ack', 'POST'); break;
@@ -316,7 +393,7 @@ function attachExtensions() {
       render();
       await alertStatus();
     } catch (err) {
-      $('message').textContent = 'Fehler: ' + err.message;
+      $('message').textContent = 'Error: ' + err.message;
     }
   });
 
@@ -330,10 +407,10 @@ async function alertStatus() {
     const a = await api('alerts');
     const banner = $('alert-banner');
     banner.hidden = !a.unread;
-    banner.textContent = a.unread ? `${a.unread} NEUE KURSALARME · ANZEIGEN` : '';
+    banner.textContent = a.unread ? `${a.unread} NEW PRICE ALERT${a.unread === 1 ? '' : 'S'} · VIEW ALERTS` : '';
   } catch (e) {
     const banner = $('alert-banner');
     banner.hidden = false;
-    banner.textContent = 'Alarmstatus nicht verfügbar · ' + e.message;
+    banner.textContent = 'Alert status unavailable · ' + e.message;
   }
 }

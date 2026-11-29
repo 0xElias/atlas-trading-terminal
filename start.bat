@@ -16,12 +16,15 @@ shift
 goto parse_args
 :after_args
 
-set "SHARED_P=..\atlas-terminal\.venv\Scripts\python.exe"
-if "%REINSTALL%"=="0" if "%WITH_FINBERT%"=="0" if exist "%SHARED_P%" (
-  "%SHARED_P%" -c "import fastapi,uvicorn,pandas,numpy,yfinance,feedparser,requests,yaml,apscheduler,tzdata" >nul 2>nul
-  if not errorlevel 1 (
-    set "P=%SHARED_P%"
-    goto launch
+if "%REINSTALL%"=="0" if "%WITH_FINBERT%"=="0" (
+  for %%V in ("..\.venv\Scripts\python.exe" "..\atlas-terminal\.venv\Scripts\python.exe") do (
+    if exist "%%~V" (
+      "%%~V" -c "import fastapi,uvicorn,pandas,numpy,yfinance,feedparser,requests,yaml,apscheduler,tzdata" >nul 2>nul
+      if not errorlevel 1 (
+        set "P=%%~V"
+        goto launch
+      )
+    )
   )
 )
 

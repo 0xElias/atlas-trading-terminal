@@ -2,36 +2,46 @@
 
 const $ = id => document.getElementById(id);
 const tabs = ['MKTS', 'QUOTE', 'FA', 'RISK', 'NEWS', 'ECO', 'PORT', 'SCAN', 'ALERT', 'CAL'];
-const fmt = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const intFmt = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
+const fmt = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const intFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const zone = 'Europe/Berlin';
 
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 }[c]));
 
-const n = x => typeof x === 'number' && Number.isFinite(x) ? fmt.format(x) : 'n. v.';
-const pct = x => typeof x === 'number' && Number.isFinite(x) ? n(x) + ' %' : 'n. v.';
-const d = x => x ? new Intl.DateTimeFormat('de-DE', {
-  timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric'
+const n = x => typeof x === 'number' && Number.isFinite(x) ? fmt.format(x) : 'N/A';
+const pct = x => typeof x === 'number' && Number.isFinite(x) ? n(x) + '%' : 'N/A';
+const d = x => x ? new Intl.DateTimeFormat('en-GB', {
+  timeZone: zone, day: '2-digit', month: 'short', year: 'numeric'
 }).format(new Date(x)) : '—';
-const stamp = x => x ? new Intl.DateTimeFormat('de-DE', {
-  timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric',
-  hour: '2-digit', minute: '2-digit', second: '2-digit'
-}).format(new Date(x)) : 'noch nicht aktualisiert';
+const stamp = x => x ? new Intl.DateTimeFormat('en-GB', {
+  timeZone: zone, day: '2-digit', month: 'short', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+}).format(new Date(x)) : 'Not updated yet';
 
 function compactNum(x) {
-  if (typeof x !== 'number' || !Number.isFinite(x)) return 'n. v.';
+  if (typeof x !== 'number' || !Number.isFinite(x)) return 'N/A';
   const abs = Math.abs(x);
-  if (abs >= 1e9) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e9))} Mrd.</span>`;
-  if (abs >= 1e6) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e6))} Mio.</span>`;
-  if (abs >= 1e3) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e3))} Tsd.</span>`;
+  if (abs >= 1e9) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e9))}B</span>`;
+  if (abs >= 1e6) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e6))}M</span>`;
+  if (abs >= 1e3) return `<span title="${esc(n(x))}">${esc(fmt.format(x / 1e3))}K</span>`;
   return esc(n(x));
 }
 
+function typeLabel(type) {
+  return {
+    Aktie: 'Equity',
+    Krypto: 'Crypto',
+    Rohstoff: 'Commodity',
+    ETF: 'ETF',
+    Index: 'Index'
+  }[type] || type || 'Asset';
+}
+
 const signed = (x, f = n) => `<span class="${x > 0 ? 'pos' : x < 0 ? 'neg' : ''}">${x > 0 ? '+' : ''}${f(x)}</span>`;
-const fail = x => `<div class="error">Daten nicht verfügbar${x ? ' · ' + esc(x) : ''}</div>`;
-const meta = r => `<div class="meta">Quelle: ${esc(r?.source || 'nicht verfügbar')} · Aktualisiert: ${esc(stamp(r?.updated))} (Berlin)</div>`;
+const fail = x => `<div class="error">Data unavailable${x ? ' · ' + esc(x) : ''}</div>`;
+const meta = r => `<div class="meta">Source: ${esc(r?.source || 'unavailable')} · Updated: ${esc(stamp(r?.updated))} (Berlin)</div>`;
 const panel = (title, body, r) => `<section class="panel"><h2>${esc(title)}</h2>${body}${r ? meta(r) : ''}</section>`;
 
 function table(headers, rows) {
@@ -49,7 +59,7 @@ function table(headers, rows) {
 
 let tab = 'MKTS';
 let symbol = 'AAPL';
-let period = '1J';
+let period = '1Y';
 let lang = 'EN';
 let universe = [];
 let charts = [];
@@ -78,7 +88,7 @@ function saveWatch() {
   try {
     localStorage.setItem('atlas.watchlist', JSON.stringify(watch));
   } catch (e) {
-    $('message').textContent = 'Watchlist nur für diese Sitzung gespeichert: lokaler Speicher gesperrt.';
+    $('message').textContent = 'Watchlist saved for this session only: local storage is unavailable.';
   }
 }
 
@@ -88,28 +98,46 @@ async function api(path, opts) {
   return r.json();
 }
 
+function resolveTerminalSymbol(rawSym) {
+  const s = String(rawSym || '').trim().toUpperCase();
+  if (!s) return null;
+  const direct = universe.find(t => t.symbol.toUpperCase() === s);
+  if (direct) return direct.symbol;
+  const aliasMap = {
+    BTCUSDT: 'BTC-USD',
+    ETHUSDT: 'ETH-USD',
+    SOLUSDT: 'SOL-USD'
+  };
+  const aliased = aliasMap[s];
+  if (aliased) {
+    const match = universe.find(t => t.symbol.toUpperCase() === aliased);
+    if (match) return match.symbol;
+  }
+  return null;
+}
+
 function updateDatalist() {
   const dl = $('command-list');
   if (!dl) return;
   const cmds = [
-    ['MKTS', 'Marktübersicht & Watchlist'],
-    ['QUOTE', 'Kursverlauf & 52W-Spanne'],
-    ['FA', 'Fundamentaldaten & SEC-Meldungen'],
-    ['RISK', 'Risikokennzahlen & Korrelation'],
-    ['NEWS', 'Nachrichten & Sentiment'],
-    ['ECO', 'Makrodaten & Zinskurve'],
-    ['PORT', 'Depotverwaltung (EUR) & Jupiter Paper'],
-    ['SCAN', 'Multi-Asset Screener'],
-    ['ALERT', 'Kursalarme'],
-    ['CAL', 'Wirtschaftskalender'],
-    ['REFRESH', 'Alle Daten neu abrufen'],
-    ['HELP', 'Befehlsreferenz anzeigen']
+    ['MKTS', 'Markets overview & watchlist'],
+    ['QUOTE', 'Price chart & 52-week range'],
+    ['FA', 'Fundamentals & SEC filings'],
+    ['RISK', 'Risk metrics & correlation matrix'],
+    ['NEWS', 'News & FinBERT sentiment'],
+    ['ECO', 'Macroeconomic data & yield curve'],
+    ['PORT', 'EUR portfolio & connected Solana wallet'],
+    ['SCAN', 'Multi-asset screener'],
+    ['ALERT', 'Price alerts'],
+    ['CAL', 'Economic calendar'],
+    ['REFRESH', 'Refresh all data feeds'],
+    ['HELP', 'Show command reference']
   ];
   const items = cmds.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`);
   for (const t of universe) {
-    items.push(`<option value="${esc(t.symbol)}">${esc(t.name)} (${esc(t.type)})</option>`);
-    items.push(`<option value="${esc(t.symbol)} FA">${esc(t.name)} · Fundamentaldaten</option>`);
-    items.push(`<option value="${esc(t.symbol)} NEWS">${esc(t.name)} · Nachrichten</option>`);
+    items.push(`<option value="${esc(t.symbol)}">${esc(t.name)} (${esc(typeLabel(t.type))})</option>`);
+    items.push(`<option value="${esc(t.symbol)} FA">${esc(t.name)} · Fundamentals</option>`);
+    items.push(`<option value="${esc(t.symbol)} NEWS">${esc(t.name)} · News</option>`);
   }
   dl.innerHTML = items.join('');
 }
@@ -132,7 +160,7 @@ function switchTab(t, s) {
 }
 
 function selector(extra = '') {
-  return `<div class="toolbar"><label for="symbol">Wertpapier</label><select id="symbol">${
+  return `<div class="toolbar"><label for="symbol">Instrument</label><select id="symbol">${
     universe.map(t => `<option value="${esc(t.symbol)}" ${t.symbol === symbol ? 'selected' : ''}>${esc(t.symbol)} · ${esc(t.name)}</option>`).join('')
   }</select>${extra}</div>`;
 }
@@ -150,8 +178,8 @@ function sparklineSvg(vals) {
     return `${x},${y}`;
   }).join(' ');
   const up = nums[nums.length - 1] >= nums[0];
-  const stroke = up ? '#3dd68c' : '#ff5c6c';
-  return `<svg class="spark" viewBox="0 0 84 22" role="img" aria-label="30-Tage-Verlauf"><polyline fill="none" stroke="${stroke}" stroke-width="1.6" points="${pts}"/></svg>`;
+  const stroke = up ? '#22c55e' : '#ef4444';
+  return `<svg class="spark" viewBox="0 0 84 22" role="img" aria-label="30-day trend"><polyline fill="none" stroke="${stroke}" stroke-width="1.6" points="${pts}"/></svg>`;
 }
 
 function sortMarketRows(rows) {
@@ -165,12 +193,12 @@ function sortMarketRows(rows) {
     if (va == null) return 1;
     if (vb == null) return -1;
     if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
-    return String(va).localeCompare(String(vb), 'de') * dir;
+    return String(va).localeCompare(String(vb), 'en') * dir;
   });
 }
 
 function marketTable(rows) {
-  if (!rows.length) return fail('Keine Titel ausgewählt');
+  if (!rows.length) return fail('No instruments selected');
   const sorted = sortMarketRows(rows);
   const col = (key, label) => ({
     table: 'mkt',
@@ -182,14 +210,14 @@ function marketTable(rows) {
   const headers = [
     col('symbol', 'Symbol'),
     col('name', 'Name'),
-    col('price', 'Kurs · verzögert'),
-    '30T',
-    col('change', 'Δ absolut'),
-    col('change_pct', 'Δ %'),
-    col('currency', 'Währung'),
-    col('date', 'Handelstag'),
-    'Jupiter',
-    'Quelle / Stand'
+    col('price', 'Price · Delayed'),
+    '30D',
+    col('change', 'Chg Abs'),
+    col('change_pct', 'Chg %'),
+    col('currency', 'CCY'),
+    col('date', 'Trade Date'),
+    'Execution',
+    'Source / Updated'
   ];
   return table(headers, sorted.map(r => [
     `<button data-quote="${esc(r.symbol)}">${esc(r.symbol)}</button>`,
@@ -198,9 +226,9 @@ function marketTable(rows) {
     sparklineSvg(r.spark),
     signed(r.change),
     signed(r.change_pct, pct),
-    esc(r.currency || 'n. v.') + (r.currency_error && !r.currency ? `<small title="${esc(r.currency_error)}"> · Fehler</small>` : ''),
+    esc(r.currency || 'N/A') + (r.currency_error && !r.currency ? `<small title="${esc(r.currency_error)}"> · Error</small>` : ''),
     d(r.date),
-    r.trade_symbol ? `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(r.trade_symbol)}">TRADE ${esc(r.trade_symbol)} ↗</a>` : '<span class="muted">—</span>',
+    r.trade_symbol ? `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(r.trade_symbol)}">Trade ${esc(r.trade_symbol)} ↗</a>` : '<span class="muted">—</span>',
     esc(r.source) + ' · ' + esc(stamp(r.updated))
   ]));
 }
@@ -216,9 +244,9 @@ function macroTile(r, key, yoy = false) {
   const a = yoy ? z.yoy : z.data;
   const v = a?.at(-1);
   return [
-    z.name + (yoy ? ' (J/J)' : ''),
-    v ? pct(v.value) : 'n. v.',
-    v ? `${d(v.date)} · ${esc(z.source)} · ${esc(stamp(z.updated))}` : fail(z.error || 'Keine Vorjahreswerte') + meta(z)
+    z.name + (yoy ? ' (YoY)' : ''),
+    v ? pct(v.value) : 'N/A',
+    v ? `${d(v.date)} · ${esc(z.source)} · ${esc(stamp(z.updated))}` : fail(z.error || 'No prior-year observations') + meta(z)
   ];
 }
 
@@ -227,14 +255,14 @@ function clearCharts() {
   charts = [];
 }
 
-const colors = ['#ffb02e', '#4cc9f0', '#3dd68c', '#b983ff'];
+const colors = ['#f4f4f5', '#3b82f6', '#22c55e', '#f59e0b'];
 
 function chart(id, sets, { bars = false } = {}) {
   const el = $(id);
   if (!el) return;
   const cleaned = sets.filter(s => s.points?.some(p => typeof p.value === 'number' && Number.isFinite(p.value)));
   if (!cleaned.length) {
-    el.innerHTML = fail('Keine Zeitreihe verfügbar');
+    el.innerHTML = fail('No time series available');
     return;
   }
   const labels = [...new Set(cleaned.flatMap(s => s.points.map(p => p.date)))].sort();
@@ -257,7 +285,7 @@ function chart(id, sets, { bars = false } = {}) {
       });
       return `<path d="${path}" fill="none" stroke="${colors[j % colors.length]}" stroke-width="${bars ? 2 : 1.6}"/>`;
     }).join('');
-    el.innerHTML = `<small>Chart.js wird geladen / Offline-Ansicht</small><svg viewBox="0 0 800 220" role="img" aria-label="Zeitreihe"><path d="M40 15 V190 H760" fill="none" stroke="#5e441d"/>${svg}<text x="4" y="18" fill="#9b9384" font-size="11">${esc(n(max))}</text><text x="4" y="190" fill="#9b9384" font-size="11">${esc(n(min))}</text><text x="40" y="210" fill="#9b9384" font-size="11">${esc(/^\d{4}-\d\d-\d\d$/.test(labels[0]) ? d(labels[0]) : labels[0])}</text><text x="685" y="210" fill="#9b9384" font-size="11">${esc(/^\d{4}-\d\d-\d\d$/.test(labels.at(-1)) ? d(labels.at(-1)) : labels.at(-1))}</text></svg><small>${cleaned.map((s, i) => `<span style="color:${colors[i % colors.length]}">${esc(s.label)}</span>`).join(' · ')}</small>`;
+    el.innerHTML = `<small class="muted">Loading Chart.js / SVG fallback</small><svg viewBox="0 0 800 220" role="img" aria-label="Time series"><path d="M40 15 V190 H760" fill="none" stroke="rgba(255,255,255,0.16)"/>${svg}<text x="4" y="18" fill="#a1a1aa" font-size="11">${esc(n(max))}</text><text x="4" y="190" fill="#a1a1aa" font-size="11">${esc(n(min))}</text><text x="40" y="210" fill="#a1a1aa" font-size="11">${esc(/^\d{4}-\d\d-\d\d$/.test(labels[0]) ? d(labels[0]) : labels[0])}</text><text x="685" y="210" fill="#a1a1aa" font-size="11">${esc(/^\d{4}-\d\d-\d\d$/.test(labels.at(-1)) ? d(labels.at(-1)) : labels.at(-1))}</text></svg><small>${cleaned.map((s, i) => `<span style="color:${colors[i % colors.length]}">${esc(s.label)}</span>`).join(' · ')}</small>`;
     return;
   }
   const canvas = document.createElement('canvas');
@@ -282,10 +310,20 @@ function chart(id, sets, { bars = false } = {}) {
       maintainAspectRatio: false,
       animation: false,
       interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { color: '#f2ece1' } }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${n(c.parsed.y)}` } } },
+      plugins: {
+        legend: { labels: { color: '#f4f4f5' } },
+        tooltip: {
+          backgroundColor: '#121216',
+          borderColor: 'rgba(255, 255, 255, 0.16)',
+          borderWidth: 1,
+          titleColor: '#f4f4f5',
+          bodyColor: '#a1a1aa',
+          callbacks: { label: c => `${c.dataset.label}: ${n(c.parsed.y)}` }
+        }
+      },
       scales: {
-        x: { ticks: { color: '#9b9384', maxTicksLimit: 7 }, grid: { color: '#1b202b' } },
-        y: { ticks: { color: '#9b9384', callback: v => n(v) }, grid: { color: '#262b36' } }
+        x: { ticks: { color: '#a1a1aa', maxTicksLimit: 7 }, grid: { color: 'rgba(255, 255, 255, 0.06)' } },
+        y: { ticks: { color: '#a1a1aa', callback: v => n(v) }, grid: { color: 'rgba(255, 255, 255, 0.08)' } }
       }
     }
   }));
@@ -307,7 +345,7 @@ function filterPeriod(rows, p) {
     const yr = String(rows.at(-1).date).slice(0, 4);
     return rows.filter(r => String(r.date) >= `${yr}-01-01`);
   }
-  const months = { '1M': 1, '3M': 3, '6M': 6, '1J': 12, '5J': 60 }[p];
+  const months = { '1M': 1, '3M': 3, '6M': 6, '1Y': 12, '1J': 12, '5Y': 60, '5J': 60 }[p];
   return restrict(rows, months);
 }
 
@@ -336,7 +374,7 @@ function display(html, draw) {
 function watchCheckboxesHtml() {
   const q = watchQuery.trim().toLowerCase();
   const matching = universe.filter(t => !q || t.symbol.toLowerCase().includes(q) || (t.name || '').toLowerCase().includes(q));
-  if (!matching.length) return '<small class="muted">Keine Treffer im Universum.</small>';
+  if (!matching.length) return '<small class="muted">No matching instruments in universe.</small>';
   return matching.map(t => (
     `<label title="${esc(t.name)}"><input type="checkbox" data-watch="${esc(t.symbol)}" ${watch.includes(t.symbol) ? 'checked' : ''}>${esc(t.symbol)}</label>`
   )).join('');
@@ -345,15 +383,15 @@ function watchCheckboxesHtml() {
 function newsListHtml(rows) {
   const q = newsQuery.trim().toLowerCase();
   const filtered = rows.filter(x => !q || (x.title || '').toLowerCase().includes(q) || (x.publisher || '').toLowerCase().includes(q));
-  const labels = { positive: 'POSITIV', negative: 'NEGATIV', neutral: 'NEUTRAL' };
+  const labels = { positive: 'POSITIVE', negative: 'NEGATIVE', neutral: 'NEUTRAL' };
   const badgeCls = { positive: 'badge-pos', negative: 'badge-neg', neutral: 'badge-neu' };
-  if (!filtered.length) return fail('Keine Schlagzeilen für diese Auswahl');
+  if (!filtered.length) return fail('No headlines match this filter');
   return filtered.map(x => {
     const lbl = x.sentiment?.label;
     const badge = lbl
-      ? `<span class="badge ${badgeCls[lbl] || 'badge-neu'}">${labels[lbl] || esc(lbl)} · Konfidenz ${pct(x.sentiment.confidence * 100)}</span>`
-      : `<span class="badge badge-warn">${esc(x.sentiment?.error || 'Sentiment nicht verfügbar')}</span>`;
-    return `<article class="headline"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a><p class="muted">${esc(x.publisher || 'Verlag nicht verfügbar')} · ${stamp(x.date)} · ${esc(x.source)}${x.lang === 'unknown' ? ' · Sprache nicht bestätigt' : ''}</p><p>${badge}</p></article>`;
+      ? `<span class="badge ${badgeCls[lbl] || 'badge-neu'}">${labels[lbl] || esc(lbl)} · Confidence ${pct(x.sentiment.confidence * 100)}</span>`
+      : `<span class="badge badge-warn">${esc(x.sentiment?.error || 'Sentiment unavailable')}</span>`;
+    return `<article class="headline"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a><p class="muted">${esc(x.publisher || 'Publisher unavailable')} · ${stamp(x.date)} · ${esc(x.source)}${x.lang === 'unknown' ? ' · Language unverified' : ''}</p><p>${badge}</p></article>`;
   }).join('');
 }
 
@@ -367,7 +405,7 @@ function sentimentBarHtml(rows) {
   const pPos = (pos / total * 100).toFixed(1);
   const pNeu = (neu / total * 100).toFixed(1);
   const pNeg = (neg / total * 100).toFixed(1);
-  return `<div class="sent-bar" role="img" aria-label="Sentiment-Verteilung"><div class="sent-seg-pos" style="width:${pPos}%"></div><div class="sent-seg-neu" style="width:${pNeu}%"></div><div class="sent-seg-neg" style="width:${pNeg}%"></div></div><div class="sent-legend"><span class="pos">Positiv: ${pos} (${pPos} %)</span><span class="muted">Neutral: ${neu} (${pNeu} %)</span><span class="neg">Negativ: ${neg} (${pNeg} %)</span></div>`;
+  return `<div class="sent-bar" role="img" aria-label="Sentiment distribution"><div class="sent-seg-pos" style="width:${pPos}%"></div><div class="sent-seg-neu" style="width:${pNeu}%"></div><div class="sent-seg-neg" style="width:${pNeg}%"></div></div><div class="sent-legend"><span class="pos">Positive: ${pos} (${pPos}%)</span><span class="muted">Neutral: ${neu} (${pNeu}%)</span><span class="neg">Negative: ${neg} (${pNeg}%)</span></div>`;
 }
 
 async function render() {
@@ -386,21 +424,21 @@ async function render() {
       }
       lastMarkets = a;
       const rows = a.universe.filter(r => watch.includes(r.symbol));
-      const invBadge = m.spread && m.spread.value < 0 ? ' <span class="badge badge-neg">INVERS</span>' : '';
-      html = panel('MARKTÜBERSICHT · VERZÖGERT / KRYPTO &amp; ROHSTOFFE', marketTable(a.markets))
+      const invBadge = m.spread && m.spread.value < 0 ? ' <span class="badge badge-neg">INVERTED</span>' : '';
+      html = panel('MARKETS OVERVIEW · DELAYED EQUITIES / 24/7 CRYPTO & COMMODITIES', marketTable(a.markets))
         + panel(
           'WATCHLIST',
           marketTable(rows)
-          + `<details><summary>Watchlist bearbeiten</summary>`
-          + `<div class="toolbar"><input id="watch-filter" class="search-input" type="search" placeholder="Watchlist durchsuchen (Symbol / Name)…" value="${esc(watchQuery)}"></div>`
+          + `<details><summary>Edit Watchlist</summary>`
+          + `<div class="toolbar"><input id="watch-filter" class="search-input" type="search" placeholder="Filter watchlist (symbol / name)…" value="${esc(watchQuery)}"></div>`
           + `<div id="watch-boxes" class="watch">${watchCheckboxesHtml()}</div></details>`
         )
-        + panel('MAKRO-STREIFEN', tiles([
+        + panel('MACRO SNAPSHOT', tiles([
           macroTile(m, 'ECBDFR'),
           macroTile(m, 'DFF'),
           macroTile(m, 'DGS10'),
           macroTile(m, 'IRLTLT01DEM156N'),
-          ['2s10s USA (Prozentpunkte)', (m.spread ? signed(m.spread.value) : 'n. v.') + invBadge, m.spread ? `${d(m.spread.date)} · FRED` : `${fail('DGS2 / DGS10 fehlen')}${meta(m.series.DGS2)}${meta(m.series.DGS10)}`],
+          ['US 2s10s Spread (pp)', (m.spread ? signed(m.spread.value) : 'N/A') + invBadge, m.spread ? `${d(m.spread.date)} · FRED` : `${fail('DGS2 / DGS10 missing')}${meta(m.series.DGS2)}${meta(m.series.DGS10)}`],
           macroTile(m, 'CPIAUCSL', true),
           macroTile(m, 'CP0000EZ19M086NEST', true)
         ]));
@@ -409,51 +447,51 @@ async function render() {
       const q = a.summary;
       const rows = filterPeriod(a.prices.data, period);
       const inWatch = watch.includes(s);
-      const quickBtns = ['1M', '3M', '6M', 'YTD', '1J', '5J', 'MAX'].map(p => (
+      const quickBtns = ['1M', '3M', '6M', 'YTD', '1Y', '5Y', 'MAX'].map(p => (
         `<button data-period="${p}" class="${period === p ? 'active' : ''}">${p}</button>`
       )).join('')
         + `<button type="button" data-toggle-watch="${esc(s)}" class="${inWatch ? 'active' : ''}">${inWatch ? '✓ Watchlist' : '+ Watchlist'}</button>`
         + `<button type="button" data-jump-tab="FA">FA</button>`
         + `<button type="button" data-jump-tab="NEWS">NEWS</button>`
         + `<button type="button" data-jump-tab="ALERT">ALERT</button>`
-        + `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(s)}">IN PRO TRADE ÖFFNEN ↗</a>`;
+        + `<a class="trade-jump" href="/trade?symbol=${encodeURIComponent(s)}">Open in Trade Desk ↗</a>`;
       let pos52 = a.stats.high52_pos;
       if (pos52 == null && a.stats.high52 != null && a.stats.low52 != null && q.price != null && a.stats.high52 > a.stats.low52) {
         pos52 = Math.max(0, Math.min(100, ((q.price - a.stats.low52) / (a.stats.high52 - a.stats.low52)) * 100));
       }
       const rangeBar = (a.stats.low52 != null && a.stats.high52 != null && pos52 != null)
-        ? `<div class="range52"><div class="range52-head"><span>52W-Tief: ${esc(n(a.stats.low52))}</span><span>Position: ${esc(pct(pos52))}</span><span>52W-Hoch: ${esc(n(a.stats.high52))}</span></div><div class="range52-track"><div class="range52-fill" style="width:${pos52.toFixed(1)}%"></div><div class="range52-marker" style="left:${pos52.toFixed(1)}%"></div></div></div>`
+        ? `<div class="range52"><div class="range52-head"><span>52W Low: ${esc(n(a.stats.low52))}</span><span>Position: ${esc(pct(pos52))}</span><span>52W High: ${esc(n(a.stats.high52))}</span></div><div class="range52-track"><div class="range52-fill" style="width:${pos52.toFixed(1)}%"></div><div class="range52-marker" style="left:${pos52.toFixed(1)}%"></div></div></div>`
         : '';
       html = panel(
         'QUOTE · ' + s,
         selector(quickBtns)
         + tiles([
-          ['Schlusskurs', n(q.price), `${esc(q.currency || 'Währung n. v.')} · ${d(q.date)}`],
-          ['Tagesänderung', signed(q.change_pct, pct), signed(q.change)],
-          ['52-Wochen-Hoch', n(a.stats.high52), 'Adjustiertes Tageshoch'],
-          ['52-Wochen-Tief', n(a.stats.low52), 'Adjustiertes Tagestief']
+          ['Last Close', n(q.price), `${esc(q.currency || 'CCY N/A')} · ${d(q.date)}`],
+          ['Daily Change', signed(q.change_pct, pct), signed(q.change)],
+          ['52-Week High', n(a.stats.high52), 'Adjusted daily high'],
+          ['52-Week Low', n(a.stats.low52), 'Adjusted daily low']
         ])
         + rangeBar
         + (q.error ? fail(q.error) : ''),
         q
       )
-        + panel('KURSVERLAUF · GD50 / GD200', rows.length ? '<div id="pricechart" class="chart"></div>' : fail(a.prices.error), a.prices)
-        + panel('VOLUMEN', rows.some(r => typeof r.volume === 'number') ? '<div id="volumechart" class="chart"></div>' : fail(a.prices.error || 'Kein Volumen geliefert'), a.prices)
-        + panel('PERFORMANCE VS. MSCI WORLD (1J)', a.comparison.error ? fail(a.comparison.error) : tiles([
-          ['Titel', signed(a.comparison.title, pct), ''],
-          ['URTH', signed(a.comparison.world, pct), 'MSCI-World-ETF'],
-          ['Benchmark geschlagen?', `<span class="${a.comparison.beat ? 'pos' : 'neg'}">${a.comparison.beat ? 'JA' : 'NEIN'}</span>`, `${d(a.comparison.start)} – ${d(a.comparison.end)}`]
+        + panel('PRICE HISTORY · MA50 / MA200', rows.length ? '<div id="pricechart" class="chart"></div>' : fail(a.prices.error), a.prices)
+        + panel('VOLUME', rows.some(r => typeof r.volume === 'number') ? '<div id="volumechart" class="chart"></div>' : fail(a.prices.error || 'No volume data available'), a.prices)
+        + panel('PERFORMANCE VS. MSCI WORLD (1Y)', a.comparison.error ? fail(a.comparison.error) : tiles([
+          ['Instrument', signed(a.comparison.title, pct), ''],
+          ['URTH', signed(a.comparison.world, pct), 'MSCI World ETF'],
+          ['Beat Benchmark?', `<span class="${a.comparison.beat ? 'pos' : 'neg'}">${a.comparison.beat ? 'YES' : 'NO'}</span>`, `${d(a.comparison.start)} – ${d(a.comparison.end)}`]
         ]), a.benchmark);
       draw = () => {
-        chart('pricechart', [setFrom(rows, 'Kurs', 'close'), setFrom(rows, 'GD50', 'ma50'), setFrom(rows, 'GD200', 'ma200')]);
-        chart('volumechart', [setFrom(rows, 'Volumen', 'volume')], { bars: true });
+        chart('pricechart', [setFrom(rows, 'Close', 'close'), setFrom(rows, 'MA50', 'ma50'), setFrom(rows, 'MA200', 'ma200')]);
+        chart('volumechart', [setFrom(rows, 'Volume', 'volume')], { bars: true });
       };
     } else if (current === 'FA') {
       const a = await api('fundamentals/' + encodeURIComponent(s));
       const r = a.data;
       const fields = ['revenue', 'net', 'eps', 'gross_margin', 'net_margin'];
       const vals = x => fields.map(k => {
-        const calc = x.calculated?.includes(k) || (k === 'gross_margin' && x.calculated?.includes('gross')) ? ' <small>(berechnet)</small>' : '';
+        const calc = x.calculated?.includes(k) || (k === 'gross_margin' && x.calculated?.includes('gross')) ? ' <small>(derived)</small>' : '';
         if (k.endsWith('margin')) return `${pct(x[k] == null ? null : x[k] * 100)}${calc}`;
         if (k === 'revenue' || k === 'net') return `${compactNum(x[k])}${calc}`;
         return `${n(x[k])}${calc}`;
@@ -461,20 +499,20 @@ async function render() {
       const qRows = r?.quarters || [];
       const qChrono = [...qRows].sort((x, y) => String(x.date).localeCompare(String(y.date)));
       html = panel(
-        'FUNDAMENTALDATEN · ' + s,
-        selector() + (r?.applicable === false ? '<p>Nicht anwendbar.</p>' : (a.error ? fail(a.error) : '')
-        + (qRows.length ? table(['Quartalsende', 'Umsatz', 'Nettogewinn', 'EPS verwässert', 'Bruttomarge', 'Nettomarge'], qRows.map(x => [d(x.date), ...vals(x)])) : fail(a.error || 'Keine Quartalswerte'))),
+        'FUNDAMENTALS · ' + s,
+        selector() + (r?.applicable === false ? '<p class="muted">Not applicable for this asset class.</p>' : (a.error ? fail(a.error) : '')
+        + (qRows.length ? table(['Quarter End', 'Revenue', 'Net Income', 'Diluted EPS', 'Gross Margin', 'Net Margin'], qRows.map(x => [d(x.date), ...vals(x)])) : fail(a.error || 'No quarterly financials available'))),
         a
       );
       if (qChrono.length) {
-        html += panel('UMSATZ & NETTOGEWINN · QUARTALE', '<div id="fachart" class="chart"></div>', a);
+        html += panel('QUARTERLY REVENUE & NET INCOME', '<div id="fachart" class="chart"></div>', a);
         draw = () => {
-          chart('fachart', [setFrom(qChrono, 'Umsatz', 'revenue'), setFrom(qChrono, 'Nettogewinn', 'net')], { bars: true });
+          chart('fachart', [setFrom(qChrono, 'Revenue', 'revenue'), setFrom(qChrono, 'Net Income', 'net')], { bars: true });
         };
       }
       const inst = universe.find(t => t.symbol === s);
       if (inst?.type === 'Aktie' && inst?.region === 'US') {
-        html += panel('SEC-MELDUNGEN · 10-K / 10-Q / 8-K', r?.filings?.length ? table(['Formular', 'Datum', 'Dokument'], r.filings.map(f => [esc(f.form), d(f.date), `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">SEC EDGAR ↗</a>`])) : fail(a.error), a);
+        html += panel('SEC FILINGS · 10-K / 10-Q / 8-K', r?.filings?.length ? table(['Form', 'Filed Date', 'Document'], r.filings.map(f => [esc(f.form), d(f.date), `<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">SEC EDGAR ↗</a>`])) : fail(a.error), a);
       }
     } else if (current === 'RISK') {
       const a = await api('risk?symbols=' + encodeURIComponent(watch.join(',')));
@@ -485,30 +523,30 @@ async function render() {
       const lowVola = validRows.filter(r => r.metrics.volatility != null).sort((x, y) => x.metrics.volatility - y.metrics.volatility)[0];
       const worstDd = validRows.filter(r => r.metrics.max_drawdown != null).sort((x, y) => x.metrics.max_drawdown - y.metrics.max_drawdown)[0];
       const kpis = validRows.length ? tiles([
-        ['Bester Sharpe Ratio', bestSharpe ? n(bestSharpe.metrics.sharpe) : 'n. v.', bestSharpe ? esc(bestSharpe.symbol) : 'Keine Daten'],
-        ['Niedrigste Volatilität p.a.', lowVola ? pct(lowVola.metrics.volatility * 100) : 'n. v.', lowVola ? esc(lowVola.symbol) : 'Keine Daten'],
-        ['Größter Max Drawdown', worstDd ? `<span class="neg">${pct(worstDd.metrics.max_drawdown * 100)}</span>` : 'n. v.', worstDd ? esc(worstDd.symbol) : 'Keine Daten']
+        ['Highest Sharpe Ratio', bestSharpe ? n(bestSharpe.metrics.sharpe) : 'N/A', bestSharpe ? esc(bestSharpe.symbol) : 'No data'],
+        ['Lowest Volatility p.a.', lowVola ? pct(lowVola.metrics.volatility * 100) : 'N/A', lowVola ? esc(lowVola.symbol) : 'No data'],
+        ['Largest Max Drawdown', worstDd ? `<span class="neg">${pct(worstDd.metrics.max_drawdown * 100)}</span>` : 'N/A', worstDd ? esc(worstDd.symbol) : 'No data']
       ]) : '';
       html = panel(
-        'RISIKO · 252 HANDELSTAGE',
+        'RISK ANALYTICS · 252 TRADING DAYS',
         kpis + (a.rows.length ? table(
-          ['Ticker', 'Rendite p.a. (Log)', 'Vola p.a.', 'Sharpe', 'Beta SPY', 'Beta URTH', 'Max Drawdown', 'VaR 95 % (Log)', 'Quelle / Stand'],
+          ['Ticker', 'Return p.a. (Log)', 'Vol p.a.', 'Sharpe', 'Beta SPY', 'Beta URTH', 'Max Drawdown', 'VaR 95% (Log)', 'Source / Updated'],
           a.rows.map(r => [
             `<button data-quote="${esc(r.symbol)}">${esc(r.symbol)}</button>`,
-            ...keys.map(k => r.metrics ? (['annual_return', 'volatility', 'max_drawdown', 'var95'].includes(k) ? pct(r.metrics[k] == null ? null : r.metrics[k] * 100) : n(r.metrics[k])) : 'n. v.'),
+            ...keys.map(k => r.metrics ? (['annual_return', 'volatility', 'max_drawdown', 'var95'].includes(k) ? pct(r.metrics[k] == null ? null : r.metrics[k] * 100) : n(r.metrics[k])) : 'N/A'),
             esc(r.source) + ' · ' + esc(stamp(r.updated)) + (r.error ? fail(r.error) : '') + ((r.warnings || []).length ? fail(r.warnings.join(' · ')) : '')
           ])
-        ) : fail('Watchlist ist leer'))
+        ) : fail('Watchlist is empty'))
       )
-        + panel('KORRELATION · GEMEINSAME HANDELSTAGE', mat.observations > 1 ? `<small>${mat.observations} gemeinsame Renditen · Yahoo Finance · Stand je Titel oben</small><div class="scroll"><table><thead><tr><th></th>${mat.symbols.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${mat.values.map((row, i) => `<tr><th>${esc(mat.symbols[i])}</th>${row.map(v => `<td style="background:${v == null ? 'transparent' : v >= 0 ? `rgba(61,214,140,${Math.abs(v) * 0.55})` : `rgba(255,92,108,${Math.abs(v) * 0.55})`}">${n(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : fail('Keine gemeinsamen Renditen verfügbar'))
-        + panel('REFERENZZINSEN UND BENCHMARKS', `<p>Sharpe: DGS3MO (USD) · ECBDFR (EUR). Andere Währungen: nicht verfügbar.</p><p class="meta">${Object.entries({ ...a.benchmark_updates, ...a.rate_updates }).map(([k, v]) => `${esc(k)}: ${esc(stamp(v))}`).join(' · ')}</p>`);
+        + panel('CORRELATION MATRIX · COMMON TRADING DAYS', mat.observations > 1 ? `<p class="muted">${mat.observations} overlapping return observations · Yahoo Finance · Per-asset timestamps above</p><div class="scroll"><table><thead><tr><th></th>${mat.symbols.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${mat.values.map((row, i) => `<tr><th>${esc(mat.symbols[i])}</th>${row.map(v => `<td style="background:${v == null ? 'transparent' : v >= 0 ? `rgba(34,197,94,${Math.abs(v) * 0.45})` : `rgba(239,68,68,${Math.abs(v) * 0.45})`}">${n(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : fail('No overlapping return observations available'))
+        + panel('RISK-FREE RATES & BENCHMARKS', `<p class="muted">Sharpe reference rates: DGS3MO (USD) · ECBDFR (EUR). Other currencies: N/A.</p><p class="meta">${Object.entries({ ...a.benchmark_updates, ...a.rate_updates }).map(([k, v]) => `${esc(k)}: ${esc(stamp(v))}`).join(' · ')}</p>`);
     } else if (current === 'NEWS') {
       const a = await api('news/' + encodeURIComponent(s));
       const rows = (a.data || []).filter(x => lang === 'DE' ? x.lang === 'de' : x.lang === 'en' || x.lang === 'unknown');
       html = panel(
-        'NEWS · ' + s,
-        selector(['EN', 'DE'].map(l => `<button data-lang="${l}" class="${lang === l ? 'active' : ''}">${l}</button>`).join('') + `<input id="news-filter" class="search-input" type="search" placeholder="Schlagzeilen filtern…" value="${esc(newsQuery)}">`)
-        + tiles([['Ø Sentiment (−1 bis +1)', a.average != null ? signed(a.average) : 'n. v.', a.scored ? `${a.scored} bewertete Schlagzeilen · FinBERT` : 'Sentiment nicht verfügbar · keine bewerteten Schlagzeilen']])
+        'NEWS & SENTIMENT · ' + s,
+        selector(['EN', 'DE'].map(l => `<button data-lang="${l}" class="${lang === l ? 'active' : ''}">${l}</button>`).join('') + `<input id="news-filter" class="search-input" type="search" placeholder="Filter headlines…" value="${esc(newsQuery)}">`)
+        + tiles([['Avg Sentiment (−1 to +1)', a.average != null ? signed(a.average) : 'N/A', a.scored ? `${a.scored} scored headlines · FinBERT` : 'Sentiment unavailable · no scored headlines']])
         + sentimentBarHtml(rows)
         + (a.error ? fail(a.error) : '')
         + `<div id="news-list">${newsListHtml(rows)}</div>`,
@@ -519,30 +557,30 @@ async function render() {
       const m = await api('macro?years=11');
       const r = m.series;
       const defs = [
-        ['rates', 'LEITZINSEN · FED / EZB', ['DFF', 'ECBDFR']],
-        ['infl', 'INFLATION · J/J', ['CPIAUCSL', 'CP0000EZ19M086NEST']],
-        ['unemp', 'ARBEITSLOSIGKEIT', ['UNRATE', 'LRHUTTTTDEM156S']],
-        ['bund', 'BUND 10J', ['IRLTLT01DEM156N']]
+        ['rates', 'POLICY RATES · FED / ECB', ['DFF', 'ECBDFR']],
+        ['infl', 'INFLATION · YOY', ['CPIAUCSL', 'CP0000EZ19M086NEST']],
+        ['unemp', 'UNEMPLOYMENT RATE', ['UNRATE', 'LRHUTTTTDEM156S']],
+        ['bund', 'GERMAN BUND 10Y', ['IRLTLT01DEM156N']]
       ];
       const inverted = m.spread && m.spread.value < 0;
       const spreadTile = [
-        '2s10s USA (Prozentpunkte)',
-        (m.spread ? signed(m.spread.value) : 'n. v.') + (inverted ? ' <span class="badge badge-neg">INVERS</span>' : ''),
-        m.spread ? `${d(m.spread.date)} · FRED` : fail('DGS2 / DGS10 fehlen')
+        'US 2s10s Spread (pp)',
+        (m.spread ? signed(m.spread.value) : 'N/A') + (inverted ? ' <span class="badge badge-neg">INVERTED</span>' : ''),
+        m.spread ? `${d(m.spread.date)} · FRED` : fail('DGS2 / DGS10 missing')
       ];
-      html = panel('MAKRO · LETZTE BEOBACHTUNGEN', tiles([...Object.keys(r).map(k => macroTile(m, k, k === 'CPIAUCSL' || k === 'CP0000EZ19M086NEST')), spreadTile]));
+      html = panel('MACRO · LATEST OBSERVATIONS', tiles([...Object.keys(r).map(k => macroTile(m, k, k === 'CPIAUCSL' || k === 'CP0000EZ19M086NEST')), spreadTile]));
       html += '<div class="grid">' + defs.map(([id, title, keys]) => (
         panel(title, `<div id="${id}" class="chart"></div>` + keys.map(k => (r[k].error ? fail(r[k].error) : '') + meta(r[k])).join(''))
       )).join('') + panel(
-        'US-ZINSKURVE · 3M / 2J / 10J',
-        (inverted ? '<p><span class="badge badge-neg">INVERS · 2s10s &lt; 0</span></p>' : '')
+        'US TREASURY YIELD CURVE · 3M / 2Y / 10Y',
+        (inverted ? '<p><span class="badge badge-neg">INVERTED · 2s10s &lt; 0</span></p>' : '')
         + '<div id="curve" class="chart"></div>'
-        + ['DGS3MO', 'DGS2', 'DGS10'].map(k => (r[k].error ? fail(r[k].error) : `<small>${esc(r[k].name)}: ${d(r[k].data?.at(-1)?.date)}</small>`) + meta(r[k])).join('')
+        + ['DGS3MO', 'DGS2', 'DGS10'].map(k => (r[k].error ? fail(r[k].error) : `<small class="muted">${esc(r[k].name)}: ${d(r[k].data?.at(-1)?.date)}</small>`) + meta(r[k])).join('')
       ) + '</div>';
       draw = () => {
         defs.forEach(([id, title, keys]) => chart(id, keys.map(k => setFrom(restrict(id === 'infl' ? r[k].yoy : r[k].data, 120), r[k].name))));
-        const points = ['DGS3MO', 'DGS2', 'DGS10'].map((k, i) => ({ date: ['1 · 3M', '2 · 2J', '3 · 10J'][i], value: r[k].data?.at(-1)?.value }));
-        chart('curve', [{ label: 'Rendite (%)', points }]);
+        const points = ['DGS3MO', 'DGS2', 'DGS10'].map((k, i) => ({ date: ['1 · 3M', '2 · 2Y', '3 · 10Y'][i], value: r[k].data?.at(-1)?.value }));
+        chart('curve', [{ label: 'Yield (%)', points }]);
       };
     } else if (newTabs.includes(current)) {
       html = await renderExtension(current);
@@ -561,13 +599,15 @@ async function render() {
 async function triggerRefresh() {
   const btn = $('refresh-btn');
   if (btn) btn.disabled = true;
-  $('message').textContent = 'Aktualisierung aller Datenquellen gestartet …';
+  $('message').textContent = 'Refreshing all data sources…';
   try {
     await api('refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'all' }) });
-    $('message').textContent = 'Datenabruf im Hintergrund gestartet.';
+    $('message').textContent = 'Background data sync started.';
+    window.AtlasShell?.toast?.('Background data sync started', 'info');
     scheduleStatus(250);
   } catch (e) {
-    $('message').textContent = 'Aktualisierung fehlgeschlagen: ' + e.message;
+    $('message').textContent = 'Refresh failed: ' + e.message;
+    window.AtlasShell?.toast?.('Refresh failed: ' + e.message, 'neg');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -632,7 +672,8 @@ window.addEventListener('keydown', e => {
   if (i >= 0) { e.preventDefault(); switchTab(tabs[i]); return; }
   const activeTag = document.activeElement?.tagName;
   const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeTag);
-  if (e.key === '/' && !typing && !$('help').open) {
+  const modalOpen = Boolean(document.querySelector('.atlas-modal-backdrop:not([hidden])'));
+  if (e.key === '/' && !typing && !$('help').open && !modalOpen) {
     e.preventDefault(); $('command').focus(); $('command').select();
   }
 });
@@ -666,33 +707,33 @@ $('commandform').addEventListener('submit', async e => {
     else if (args[0] === 'REFRESH' && args.length === 1) await triggerRefresh();
     else if (args[0] === 'REMOVE' && args.length === 2) {
       const target = args[1];
-      if (!confirm('Ticker ' + target + ' wirklich aus dem Universum entfernen?')) return;
+      if (!confirm(`Remove ticker ${target} from the Terminal universe?`)) return;
       await api('universe/' + encodeURIComponent(target), { method: 'DELETE' });
       universe = await api('universe');
       updateDatalist();
       watch = watch.filter(x => x !== target);
       saveWatch();
       if (symbol === target) symbol = universe[0]?.symbol || '';
-      $('message').textContent = target + ' aus dem Universum entfernt.';
+      $('message').textContent = `${target} removed from universe.`;
       switchTab('MKTS');
     } else if (args[0] === 'ADD' && args.length === 2) {
-      $('message').textContent = 'Prüfe Ticker ' + args[1] + ' …';
+      $('message').textContent = `Validating ticker ${args[1]}…`;
       const a = await api('add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: args[1] }) });
       if (!a.ok) throw Error(a.error);
       universe = await api('universe');
       updateDatalist();
       watch = [...new Set([...watch, a.symbol])];
       saveWatch();
-      $('message').textContent = a.symbol + ' im Universum · Datenabruf angestoßen.';
+      $('message').textContent = `${a.symbol} added to universe · fetching data.`;
       switchTab('QUOTE', a.symbol);
     } else if (args.length === 1 && tabs.includes(args[0])) switchTab(args[0]);
     else if (universe.some(t => t.symbol === args[0]) && (args.length === 1 || (args.length === 2 && ['QUOTE', 'FA', 'NEWS'].includes(args[1])))) {
       switchTab(args[1] || 'QUOTE', args[0]);
     } else {
-      throw Error('Unbekannter Befehl oder Ticker. HELP, ADD oder REMOVE verwenden.');
+      throw Error('Unknown command or ticker. Try HELP, ADD <TICKER>, or REMOVE <TICKER>.');
     }
   } catch (err) {
-    $('message').textContent = 'Daten nicht verfügbar / Befehl fehlgeschlagen: ' + err.message;
+    $('message').textContent = 'Command failed: ' + err.message;
   } finally {
     $('command').value = '';
   }
@@ -706,12 +747,9 @@ function canAutoRefresh() {
 }
 
 function applyStatus(a) {
-  const pill = $('marketstate');
-  pill.textContent = a.market_open ? 'BÖRSENZEIT · VERZÖGERT' : 'AUSSERHALB BÖRSENZEIT';
-  pill.classList.toggle('open', !!a.market_open);
-  pill.classList.toggle('closed', !a.market_open);
+  window.AtlasShell?.setMarketStatus?.(Boolean(a.market_open));
 
-  const names = { prices: 'Kurse', news: 'News / Sentiment', fundamentals: 'Fundamentaldaten', macro: 'Makro' };
+  const names = { prices: 'Prices', news: 'News / Sentiment', fundamentals: 'Fundamentals', macro: 'Macro' };
   const progHtml = a.initial ? '<div class="progress-grid">' + Object.entries(a.progress || {}).map(([k, v]) => {
     const done = v?.data?.done ?? 0;
     const total = v?.data?.total ?? 0;
@@ -742,7 +780,7 @@ async function status() {
   try {
     applyStatus(await api('status'));
   } catch (e) {
-    $('progress').textContent = 'Daten nicht verfügbar: ' + e.message;
+    $('progress').textContent = 'Status unavailable: ' + e.message;
   } finally {
     scheduleStatus(statusDelay);
   }
@@ -764,14 +802,21 @@ if (chartScript) {
   });
 }
 
-function clock() {
-  $('clock').textContent = stamp(new Date().toISOString()) + ' · Europe/Berlin';
-}
-
 async function init() {
+  window.AtlasShell?.init?.({
+    activePage: 'terminal',
+    onSearchSelect: item => {
+      if (!item) return false;
+      const targetSym = resolveTerminalSymbol(item.symbol);
+      if (targetSym) {
+        switchTab('QUOTE', targetSym);
+        return true;
+      }
+      return false;
+    }
+  });
+
   nav();
-  clock();
-  setInterval(clock, 1000);
   try {
     let usedBootstrap = false;
     try {
@@ -783,7 +828,7 @@ async function init() {
       const banner = $('alert-banner');
       if (banner) {
         banner.hidden = !boot.alerts_unread;
-        banner.textContent = boot.alerts_unread ? `${boot.alerts_unread} NEUE KURSALARME · ANZEIGEN` : '';
+        banner.textContent = boot.alerts_unread ? `${boot.alerts_unread} NEW PRICE ALERT${boot.alerts_unread === 1 ? '' : 'S'} · VIEW ALERTS` : '';
       }
       usedBootstrap = true;
     } catch (bootErr) {
@@ -793,11 +838,29 @@ async function init() {
     updateDatalist();
     watch = watch.filter(s => universe.some(t => t.symbol === s));
     if (!universe.some(t => t.symbol === symbol)) symbol = universe[0]?.symbol || '';
+
+    const params = new URLSearchParams(window.location.search);
+    const qTab = (params.get('tab') || '').trim().toUpperCase();
+    const qSym = (params.get('symbol') || '').trim();
+    if (qTab && tabs.includes(qTab)) {
+      tab = qTab;
+    }
+    if (qSym) {
+      const matched = resolveTerminalSymbol(qSym);
+      if (matched) {
+        symbol = matched;
+        if (!qTab || !tabs.includes(qTab)) tab = 'QUOTE';
+      } else {
+        $('message').textContent = `Ticker "${qSym.toUpperCase()}" is not in the Terminal universe — run ADD ${qSym.toUpperCase()} or open Trade Desk.`;
+      }
+    }
+    nav();
+
     await render();
     if (usedBootstrap) scheduleStatus(statusDelay);
     else await status();
   } catch (e) {
-    display(panel('ATLAS', fail(e.message)));
+    display(panel('ATLAS TERMINAL', fail(e.message)));
   }
   setInterval(() => {
     if (!document.hidden && canAutoRefresh()) render();

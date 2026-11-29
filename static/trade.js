@@ -3,6 +3,8 @@
 (() => {
   const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const SOL_MINT = 'So11111111111111111111111111111111111111112';
+  const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  const QUOTE_REFRESH_SEC = 12;
 
   const SYMBOL_MAP = {
     SOLUSDT: 'SOL', 'SOL-USD': 'SOL', SOL: 'SOL',
@@ -21,8 +23,12 @@
     META: 'METAx', METAx: 'METAx',
     SPY: 'SPYx', SPYx: 'SPYx',
     QQQ: 'QQQx', QQQx: 'QQQx',
-    'GC=F': 'GLDx', GLDx: 'GLDx',
-    COINx: 'COINx', MSTRx: 'MSTRx', CRCLx: 'CRCLx', PLTRx: 'PLTRx', HOODx: 'HOODx',
+    'GC=F': 'GLDx', GLD: 'GLDx', GLDx: 'GLDx',
+    COIN: 'COINx', COINx: 'COINx',
+    MSTR: 'MSTRx', MSTRx: 'MSTRx',
+    CRCL: 'CRCLx', CRCLx: 'CRCLx',
+    PLTR: 'PLTRx', PLTRx: 'PLTRx',
+    HOOD: 'HOODx', HOODx: 'HOODx',
   };
 
   const state = {
@@ -31,13 +37,10 @@
     range: 'all',
     chartData: null,
     chart: null,
-    paneSeries: {},
-    paneLegends: {},
-    userLines: [],
-    entryLines: [],
     mainSeries: null,
     compareSeries: null,
-    compareSymbol: null,
+    userLines: [],
+    entryLines: [],
     activeTool: 'crosshair',
     measureAnchor: null,
     indicators: {
@@ -49,22 +52,28 @@
       ma: false,
       mono: true,
     },
-    tradeMode: 'paper', // 'paper' | 'live'
     side: (new URLSearchParams(location.search).get('side') || '').toLowerCase() === 'sell' ? 'sell' : 'buy',
-    tokCat: 'all',
+    inMint: USDC_MINT,
+    outMint: SOL_MINT,
     registry: [],
     perpMarkets: [],
     tradfiUniverse: [],
-    paperAccount: null,
-    walletAddress: null,
-    walletProvider: null,
-    walletBalances: [],
     quote: null,
     quoteTimer: null,
+    quoteCountdown: QUOTE_REFRESH_SEC,
     quoteReqId: 0,
+    executing: false,
+    shieldCache: new Map(),
+    shieldReqId: 0,
     signals: [],
     mktTab: 'perps',
     searchCat: 'all',
+    symbolModalMode: 'switch',
+    tokenModalSide: 'in',
+    tokenModalCat: 'all',
+    tokenSearchTimer: null,
+    tokenSearchSeq: 0,
+    tokenRemoteHits: [],
     heatmapOpen: false,
   };
 
@@ -72,8 +81,21 @@
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, ch => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
     }[ch]));
+  }
+
+  function safeIconUrl(url) {
+    if (typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (trimmed.startsWith('https://') || trimmed.startsWith('data:image/')) {
+      return trimmed;
+    }
+    return null;
   }
 
   function fmtPx(val, maxDec = 2) {
@@ -82,6 +104,13 @@
     if (abs > 0 && abs < 0.01) return val.toFixed(6);
     if (abs > 0 && abs < 5) return val.toFixed(Math.max(4, maxDec));
     return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: maxDec });
+  }
+
+  function fmtBal(val) {
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return '0.00';
+    if (val < 0.0001) return val.toFixed(6);
+    if (val < 1) return val.toLocaleString('en-US', { maximumFractionDigits: 6 });
+    return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 5 });
   }
 
   function fmtCompact(val) {
@@ -97,6 +126,11 @@
   function fmtPct(val, digits = 2) {
     if (typeof val !== 'number' || !Number.isFinite(val)) return '—';
     return (val > 0 ? '+' : '') + val.toFixed(digits) + '%';
+  }
+
+  function shortMint(mint) {
+    if (!mint || mint.length < 10) return mint || '';
+    return `${mint.slice(0, 4)}…${mint.slice(-4)}`;
   }
 
   async function api(url, opts) {
@@ -129,26 +163,77 @@
     return out;
   }
 
-  function updateClock() {
-    const el = $('berlin-time');
-    if (!el) return;
-    el.textContent = new Intl.DateTimeFormat('de-DE', {
-      timeZone: 'Europe/Berlin',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).format(new Date()) + ' BER';
+  function getWalletState() {
+    return window.AtlasWallet?.getState?.() || {
+      connected: false,
+      mode: 'disconnected',
+      address: null,
+      balances: [],
+      totalUsd: null,
+      loadingBalances: false,
+    };
+  }
+
+  function getWalletBalance(mint) {
+    if (!mint || !window.AtlasWallet?.getBalance) return 0;
+    return Number(window.AtlasWallet.getBalance(mint)?.ui_amount || 0);
+  }
+
+  function getTokenMeta(mint) {
+    if (!mint) return { mint: '', symbol: '—', name: '', decimals: 6, category: 'crypto', icon: null, verified: false };
+    const fromReg = state.registry.find(t => t.mint === mint);
+    if (fromReg) return fromReg;
+    const fromBal = window.AtlasWallet?.getBalance?.(mint);
+    if (fromBal) {
+      return {
+        mint: fromBal.mint,
+        symbol: fromBal.symbol || shortMint(mint),
+        name: fromBal.name || 'Solana Token',
+        decimals: fromBal.decimals ?? 6,
+        icon: fromBal.icon || null,
+        usd_price: fromBal.usd_price ?? null,
+        category: fromBal.category || 'crypto',
+        verified: false,
+      };
+    }
+    return {
+      mint,
+      symbol: mint === USDC_MINT ? 'USDC' : mint === SOL_MINT ? 'SOL' : shortMint(mint),
+      name: mint === USDC_MINT ? 'USD Coin' : mint === SOL_MINT ? 'Solana' : 'Solana Token',
+      decimals: mint === SOL_MINT ? 9 : 6,
+      icon: null,
+      usd_price: null,
+      category: 'crypto',
+      verified: false,
+    };
+  }
+
+  function renderTokenAvatarInner(tok) {
+    const sym = String(tok?.symbol || '?').trim();
+    const monogram = esc(sym.slice(0, 2).toUpperCase() || '?');
+    const icon = safeIconUrl(tok?.icon);
+    if (icon) {
+      return `<span class="tok-monogram">${monogram}</span><img class="tok-avatar-img" src="${esc(icon)}" alt="" loading="lazy" onerror="this.remove()">`;
+    }
+    return `<span class="tok-monogram">${monogram}</span>`;
   }
 
   // --- Header Telemetry ---
   function renderHeaderTelemetry(data) {
     const st = data?.stats || {};
     $('active-sym-label').textContent = data?.display_symbol || state.symbol;
+
+    const kindEl = $('active-sym-kind');
+    if (kindEl) {
+      const cls = data?.asset_class;
+      kindEl.textContent = cls === 'crypto_perp' ? 'PERP' : cls === 'xstock' ? 'xSTOCK' : cls === 'solana' ? 'SOLANA' : 'TRADFI';
+    }
+
     $('hdr-price').textContent = st.last_price != null ? '$' + fmtPx(st.last_price) : '—';
 
     const chgEl = $('hdr-chg');
     chgEl.textContent = fmtPct(st.change_24h_pct);
-    chgEl.className = st.change_24h_pct > 0 ? 'pos' : st.change_24h_pct < 0 ? 'neg' : '';
+    chgEl.className = 'atlas-num ' + (st.change_24h_pct > 0 ? 'pos' : st.change_24h_pct < 0 ? 'neg' : '');
 
     $('hdr-vol').textContent = st.volume_24h_usd != null ? '$' + fmtCompact(st.volume_24h_usd) : '—';
 
@@ -164,14 +249,14 @@
       const fr = st.funding_8h_pct;
       const frEl = $('hdr-fr');
       frEl.textContent = fr != null ? `${fr > 0 ? '+' : ''}${fr.toFixed(4)}%` : '—';
-      frEl.className = fr > 0.02 ? 'neg' : fr < 0 ? 'pos' : '';
+      frEl.className = 'atlas-num ' + (fr > 0.02 ? 'neg' : fr < 0 ? 'pos' : '');
     } else if (data?.asset_class === 'xstock') {
       oiWrap.hidden = true;
       frWrap.hidden = true;
       basisWrap.hidden = false;
       const bEl = $('hdr-basis');
       bEl.textContent = st.basis_pct != null ? fmtPct(st.basis_pct) : 'n/a';
-      bEl.className = st.basis_pct != null ? (st.basis_pct < 0 ? 'pos' : 'neg') : '';
+      bEl.className = 'atlas-num ' + (st.basis_pct != null ? (st.basis_pct < 0 ? 'pos' : 'neg') : '');
     } else {
       oiWrap.hidden = true;
       frWrap.hidden = true;
@@ -187,15 +272,13 @@
       } catch (_) {}
       state.chart = null;
     }
-    state.paneSeries = {};
-    state.paneLegends = {};
     state.mainSeries = null;
     state.compareSeries = null;
     state.userLines = [];
     state.entryLines = [];
     const stage = $('chart-stage');
     if (stage) {
-      stage.querySelectorAll('.lwc-fallback-wrap, .pane-legend-fallback').forEach(el => el.remove());
+      stage.querySelectorAll('.lwc-fallback-wrap').forEach(el => el.remove());
     }
   }
 
@@ -253,17 +336,17 @@
     candles.forEach((c, i) => {
       const x = xAt(i);
       const up = c.close >= c.open;
-      ctx.strokeStyle = up ? '#f1f5f9' : '#64748b';
+      ctx.strokeStyle = up ? '#f4f4f5' : '#71717a';
       ctx.beginPath();
       ctx.moveTo(x, yAt(c.high));
       ctx.lineTo(x, yAt(c.low));
       ctx.stroke();
 
       const yO = yAt(c.open), yC = yAt(c.close);
-      ctx.fillStyle = up ? '#f1f5f9' : '#272b36';
+      ctx.fillStyle = up ? '#f4f4f5' : '#27272a';
       ctx.fillRect(x - bw / 2, Math.min(yO, yC), bw, Math.max(1.5, Math.abs(yO - yC)));
     });
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = '#f4f4f5';
     ctx.font = '600 12px Inter, sans-serif';
     ctx.fillText(`${data.symbol} · ${data.interval} · ${data.exchange || ''}`, 12, 18);
   }
@@ -294,7 +377,7 @@
     tsApi.setVisibleRange({ from: fromTs, to: lastTs });
   }
 
-  function drawPositionPriceLines() {
+  function drawReferencePriceLines() {
     if (!state.mainSeries || !state.chartData) return;
     state.entryLines.forEach(pl => {
       try { state.mainSeries.removePriceLine(pl); } catch (_) {}
@@ -311,20 +394,6 @@
         title: `${state.chartData.underlying_symbol} Close`,
       }));
     }
-
-    const mappedTok = SYMBOL_MAP[state.symbol.toUpperCase()] || SYMBOL_MAP[state.symbol];
-    const positions = state.paperAccount?.positions || [];
-    const pos = positions.find(p => p.symbol === mappedTok && p.mint !== USDC_MINT);
-    if (pos && pos.avg_cost_usd > 0) {
-      state.entryLines.push(state.mainSeries.createPriceLine({
-        price: pos.avg_cost_usd,
-        color: '#22c55e',
-        lineWidth: 1,
-        lineStyle: 0,
-        axisLabelVisible: true,
-        title: `Entry (${pos.symbol})`,
-      }));
-    }
   }
 
   function renderChart(data) {
@@ -339,21 +408,21 @@
 
     const LWC = window.LightweightCharts;
     const mono = state.indicators.mono;
-    const upColor = mono ? '#f1f5f9' : '#22c55e';
-    const dnColor = mono ? '#1e222b' : '#ef4444';
-    const dnBorder = mono ? '#64748b' : '#ef4444';
-    const wickUp = mono ? '#e2e8f0' : '#22c55e';
-    const wickDn = mono ? '#64748b' : '#ef4444';
+    const upColor = mono ? '#f4f4f5' : '#22c55e';
+    const dnColor = mono ? '#18181d' : '#ef4444';
+    const dnBorder = mono ? '#71717a' : '#ef4444';
+    const wickUp = mono ? '#e4e4e7' : '#22c55e';
+    const wickDn = mono ? '#71717a' : '#ef4444';
 
     const chart = LWC.createChart(stage, {
       autoSize: true,
       layout: {
-        background: { type: LWC.ColorType.Solid, color: '#050608' },
-        textColor: '#94a3b8',
+        background: { type: LWC.ColorType.Solid, color: '#09090b' },
+        textColor: '#a1a1aa',
         fontFamily: 'JetBrains Mono, Inter, monospace',
         fontSize: 11,
         panes: {
-          separatorColor: '#1b1f29',
+          separatorColor: 'rgba(255, 255, 255, 0.08)',
           separatorHoverColor: '#3b82f6',
           enableResize: true,
         },
@@ -364,22 +433,21 @@
       },
       crosshair: {
         mode: LWC.CrosshairMode.Normal,
-        vertLine: { color: 'rgba(226, 232, 240, 0.38)', style: 2, labelBackgroundColor: '#1e293b' },
-        horzLine: { color: 'rgba(226, 232, 240, 0.38)', style: 2, labelBackgroundColor: '#1e293b' },
+        vertLine: { color: 'rgba(244, 244, 245, 0.32)', style: 2, labelBackgroundColor: '#18181d' },
+        horzLine: { color: 'rgba(244, 244, 245, 0.32)', style: 2, labelBackgroundColor: '#18181d' },
       },
       rightPriceScale: {
-        borderColor: '#1b1f29',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
       timeScale: {
-        borderColor: '#1b1f29',
+        borderColor: 'rgba(255, 255, 255, 0.08)',
         timeVisible: data.interval !== '1d',
         secondsVisible: false,
       },
     });
     state.chart = chart;
 
-    // Pane 0: Main Price Candles
     const mainSeries = chart.addSeries(LWC.CandlestickSeries, {
       upColor,
       downColor: dnColor,
@@ -413,7 +481,6 @@
     const legendUpdaters = [];
 
     if (data.asset_class === 'crypto_perp') {
-      // Pane 1: Spot CVD Candles + Perp CVD Line
       if ((state.indicators.spotCvd && data.spot_cvd?.length) || (state.indicators.perpCvd && data.perp_cvd?.length)) {
         const pIdx = nextPane++;
         stretchFactors.push(1.15);
@@ -421,12 +488,12 @@
         let perpS = null;
         if (state.indicators.spotCvd && data.spot_cvd?.length) {
           spotS = chart.addSeries(LWC.CandlestickSeries, {
-            upColor: '#f1f5f9',
-            downColor: '#334155',
-            borderUpColor: '#f1f5f9',
-            borderDownColor: '#64748b',
-            wickUpColor: '#f1f5f9',
-            wickDownColor: '#64748b',
+            upColor: '#f4f4f5',
+            downColor: '#27272a',
+            borderUpColor: '#f4f4f5',
+            borderDownColor: '#71717a',
+            wickUpColor: '#f4f4f5',
+            wickDownColor: '#71717a',
             priceFormat: { type: 'volume' },
           }, pIdx);
           spotS.setData(data.spot_cvd);
@@ -445,7 +512,7 @@
         const lg = attachPaneLegend(
           chart,
           pIdx,
-          `<Atlas> Spot Volume CVD (Candles) <span class="lg-blue">&amp; Perp CVD</span>`,
+          'Spot Volume CVD (Candles) <span class="lg-blue">&amp; Perp CVD</span>',
           `Spot ${fmtCompact(spotLast)} · Perp ${fmtCompact(perpLast)}`
         );
         legendUpdaters.push(param => {
@@ -460,22 +527,21 @@
         });
       }
 
-      // Pane 2: Open Interest Candles
       if (state.indicators.oi && data.open_interest?.length) {
         const pIdx = nextPane++;
         stretchFactors.push(1.0);
         const oiS = chart.addSeries(LWC.CandlestickSeries, {
           upColor: '#2563eb',
-          downColor: '#475569',
+          downColor: '#52525b',
           borderUpColor: '#3b82f6',
-          borderDownColor: '#64748b',
+          borderDownColor: '#71717a',
           wickUpColor: '#3b82f6',
-          wickDownColor: '#64748b',
+          wickDownColor: '#71717a',
           priceFormat: { type: 'volume' },
         }, pIdx);
         oiS.setData(data.open_interest);
         const oiLast = data.open_interest[data.open_interest.length - 1].close;
-        const lg = attachPaneLegend(chart, pIdx, '<Atlas> Aggregated Open Interest Coins Candles', fmtCompact(oiLast));
+        const lg = attachPaneLegend(chart, pIdx, 'Aggregated Open Interest', fmtCompact(oiLast));
         legendUpdaters.push(param => {
           if (!lg) return;
           const d = param.seriesData?.get(oiS);
@@ -483,20 +549,19 @@
         });
       }
 
-      // Pane 3: Funding Rate (%) Area
       if (state.indicators.funding && data.funding_rate?.length) {
         const pIdx = nextPane++;
         stretchFactors.push(0.95);
         const frS = chart.addSeries(LWC.AreaSeries, {
           lineColor: '#3b82f6',
-          topColor: 'rgba(59, 130, 246, 0.36)',
+          topColor: 'rgba(59, 130, 246, 0.34)',
           bottomColor: 'rgba(59, 130, 246, 0.02)',
           lineWidth: 1.6,
           priceFormat: { type: 'price', precision: 4, minMove: 0.0001 },
         }, pIdx);
         frS.setData(data.funding_rate);
         const frLast = data.funding_rate[data.funding_rate.length - 1].value;
-        const lg = attachPaneLegend(chart, pIdx, '<Atlas> Funding Rate (%) OI Weighted 8h', `${frLast.toFixed(4)}%`);
+        const lg = attachPaneLegend(chart, pIdx, 'OI-Weighted Funding Rate (8h)', `${frLast.toFixed(4)}%`);
         legendUpdaters.push(param => {
           if (!lg) return;
           const d = param.seriesData?.get(frS);
@@ -505,17 +570,16 @@
         });
       }
 
-      // Pane 4: Premium (%) Histogram
       if (state.indicators.premium && data.premium?.length) {
         const pIdx = nextPane++;
         stretchFactors.push(0.75);
         const prS = chart.addSeries(LWC.HistogramSeries, {
-          color: '#94a3b8',
+          color: '#71717a',
           priceFormat: { type: 'price', precision: 4, minMove: 0.0001 },
         }, pIdx);
         prS.setData(data.premium);
         const prLast = data.premium[data.premium.length - 1].value;
-        const lg = attachPaneLegend(chart, pIdx, '<Atlas> Aggregated Premium (%)', `${prLast.toFixed(4)}%`);
+        const lg = attachPaneLegend(chart, pIdx, 'Aggregated Premium (%)', `${prLast.toFixed(4)}%`);
         legendUpdaters.push(param => {
           if (!lg) return;
           const d = param.seriesData?.get(prS);
@@ -523,17 +587,16 @@
         });
       }
     } else {
-      // xStock or TradFi: Pane 1 Volume + Pane 2 On-Chain Basis % (for xStocks)
       if (data.volume?.length) {
         const pIdx = nextPane++;
         stretchFactors.push(0.95);
         const volS = chart.addSeries(LWC.HistogramSeries, {
-          color: '#64748b',
+          color: '#52525b',
           priceFormat: { type: 'volume' },
         }, pIdx);
         volS.setData(data.volume);
         const vLast = data.volume[data.volume.length - 1].value;
-        const lg = attachPaneLegend(chart, pIdx, '<Atlas> Volume', fmtCompact(vLast));
+        const lg = attachPaneLegend(chart, pIdx, 'Volume', fmtCompact(vLast));
         legendUpdaters.push(param => {
           if (!lg) return;
           const d = param.seriesData?.get(volS);
@@ -544,15 +607,15 @@
         const pIdx = nextPane++;
         stretchFactors.push(0.9);
         const bsS = chart.addSeries(LWC.AreaSeries, {
-          lineColor: '#06b6d4',
-          topColor: 'rgba(6, 182, 212, 0.30)',
-          bottomColor: 'rgba(6, 182, 212, 0.02)',
+          lineColor: '#3b82f6',
+          topColor: 'rgba(59, 130, 246, 0.28)',
+          bottomColor: 'rgba(59, 130, 246, 0.02)',
           lineWidth: 1.6,
           priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
         }, pIdx);
         bsS.setData(data.basis_series);
         const bLast = data.basis_series[data.basis_series.length - 1].value;
-        const lg = attachPaneLegend(chart, pIdx, `<Atlas> On-Chain Basis vs ${esc(data.underlying_symbol)} (%)`, fmtPct(bLast));
+        const lg = attachPaneLegend(chart, pIdx, `On-Chain Basis vs ${esc(data.underlying_symbol)} (%)`, fmtPct(bLast));
         legendUpdaters.push(param => {
           if (!lg) return;
           const d = param.seriesData?.get(bsS);
@@ -615,7 +678,7 @@
       }
     });
 
-    drawPositionPriceLines();
+    drawReferencePriceLines();
     applyRangeFilter();
   }
 
@@ -629,10 +692,12 @@
       state.chartData = data;
       renderHeaderTelemetry(data);
       renderChart(data);
+      $('chart-status-pill').textContent = `LIVE · ${data.exchange || 'Binance + Hyperliquid + Jupiter'}`;
       syncJupiterPairToSymbol(symbol);
       loadSignals(symbol);
     } catch (err) {
-      $('chart-status-pill').textContent = `Error: ${err.message}`;
+      $('chart-status-pill').textContent = `Feed Error: ${err.message}`;
+      window.AtlasShell?.toast?.(`Unable to load ${symbol}: ${err.message}`, 'neg');
     } finally {
       if (loader) loader.hidden = true;
     }
@@ -647,133 +712,246 @@
     });
   }
 
-  // --- Jupiter Trade Engine & Wallet ---
-  function filteredTokensForTicket() {
-    return state.registry.filter(t => {
-      if (t.category === 'stable') return false;
-      if (state.tokCat === 'all') return true;
-      return t.category === state.tokCat;
-    });
+  // --- Jupiter Ultra v1 Swap Engine ---
+  function renderTokenPills() {
+    const inTok = getTokenMeta(state.inMint);
+    const outTok = getTokenMeta(state.outMint);
+
+    const inAv = $('in-token-avatar');
+    const outAv = $('out-token-avatar');
+    if (inAv) inAv.innerHTML = renderTokenAvatarInner(inTok);
+    if (outAv) outAv.innerHTML = renderTokenAvatarInner(outTok);
+
+    if ($('in-token-sym')) $('in-token-sym').textContent = inTok.symbol;
+    if ($('out-token-sym')) $('out-token-sym').textContent = outTok.symbol;
+    if ($('in-tok-name')) $('in-tok-name').textContent = inTok.name || '';
+    if ($('out-tok-name')) $('out-tok-name').textContent = outTok.name || '';
+
+    updateBalanceLabels();
+    updateInputUsdEstimate();
   }
 
-  function populateTokenSelects(keepSelection = false) {
-    const inSel = $('in-token-sel');
-    const outSel = $('out-token-sel');
-    if (!inSel || !outSel || !state.registry.length) return;
+  function updateBalanceLabels() {
+    const inBal = getWalletBalance(state.inMint);
+    const outBal = getWalletBalance(state.outMint);
+    if ($('in-balance')) $('in-balance').textContent = fmtBal(inBal);
+    if ($('out-balance')) $('out-balance').textContent = fmtBal(outBal);
+    syncCtaState();
+  }
 
-    const prevIn = inSel.value;
-    const prevOut = outSel.value;
-    const allOpts = state.registry
-      .filter(t => t.category === 'stable' || state.tokCat === 'all' || t.category === state.tokCat)
-      .map(t => `<option value="${esc(t.mint)}" data-dec="${t.decimals}" data-sym="${esc(t.symbol)}">${esc(t.symbol)} — ${esc(t.name)}</option>`)
-      .join('');
-
-    inSel.innerHTML = allOpts;
-    outSel.innerHTML = allOpts;
-
-    if (keepSelection && prevIn && prevOut) {
-      inSel.value = prevIn;
-      outSel.value = prevOut;
+  function updateInputUsdEstimate() {
+    const amt = Number($('in-amount-input')?.value);
+    const inTok = getTokenMeta(state.inMint);
+    const estEl = $('in-usd-est');
+    if (!estEl) return;
+    if (!Number.isFinite(amt) || amt <= 0) {
+      estEl.textContent = '$0.00';
+      return;
+    }
+    if (state.quote?.in_usd != null && state.quote.input_mint === state.inMint) {
+      estEl.textContent = '$' + fmtPx(state.quote.in_usd);
+    } else if (typeof inTok.usd_price === 'number') {
+      estEl.textContent = '$' + fmtPx(amt * inTok.usd_price);
     } else {
-      syncJupiterPairToSymbol(state.symbol);
+      estEl.textContent = '—';
     }
   }
 
-  function syncJupiterPairToSymbol(sym) {
-    if (!state.registry.length) return;
+  function syncJupiterPairToSymbol(sym, explicitMint = null) {
+    if (explicitMint) {
+      if (state.side === 'buy') {
+        state.inMint = explicitMint === USDC_MINT ? SOL_MINT : USDC_MINT;
+        state.outMint = explicitMint;
+      } else {
+        state.inMint = explicitMint;
+        state.outMint = explicitMint === USDC_MINT ? SOL_MINT : USDC_MINT;
+      }
+      renderTokenPills();
+      fetchShieldWarnings(state.inMint, state.outMint);
+      fetchQuote(false);
+      return;
+    }
+
+    if (!state.registry.length) {
+      renderTokenPills();
+      return;
+    }
+
     const upper = String(sym || '').toUpperCase();
     const mappedSym = SYMBOL_MAP[upper] || SYMBOL_MAP[sym] || 'SOL';
     const tok = state.registry.find(t => t.symbol.toUpperCase() === mappedSym.toUpperCase())
       || state.registry.find(t => t.symbol === 'SOL')
-      || state.registry[2];
+      || state.registry.find(t => t.mint !== USDC_MINT);
     if (!tok) return;
 
-    const inSel = $('in-token-sel');
-    const outSel = $('out-token-sel');
     if (state.side === 'buy') {
-      inSel.value = USDC_MINT;
-      outSel.value = tok.mint;
+      state.inMint = USDC_MINT;
+      state.outMint = tok.mint;
     } else {
-      inSel.value = tok.mint;
-      outSel.value = USDC_MINT;
+      state.inMint = tok.mint;
+      state.outMint = USDC_MINT;
     }
-    updateInputBalanceLabel();
-    scheduleQuote();
+    renderTokenPills();
+    fetchShieldWarnings(state.inMint, state.outMint);
+    fetchQuote(false);
   }
 
-  function getAvailableBalance(mint) {
-    if (state.tradeMode === 'paper') {
-      const pos = (state.paperAccount?.positions || []).find(p => p.mint === mint);
-      return pos ? Number(pos.amount) : 0;
-    }
-    const bal = state.walletBalances.find(b => b.mint === mint);
-    return bal ? Number(bal.ui_amount) : 0;
-  }
-
-  function updateInputBalanceLabel() {
-    const mint = $('in-token-sel')?.value;
-    const bal = getAvailableBalance(mint);
-    $('in-balance').textContent = bal.toLocaleString('en-US', { maximumFractionDigits: 6 });
+  function resetQuoteCountdown() {
+    state.quoteCountdown = QUOTE_REFRESH_SEC;
+    const el = $('quote-countdown');
+    if (el) el.textContent = `${state.quoteCountdown}s`;
   }
 
   function scheduleQuote() {
     clearTimeout(state.quoteTimer);
-    state.quoteTimer = setTimeout(fetchQuote, 360);
+    updateInputUsdEstimate();
+    syncCtaState();
+    state.quoteTimer = setTimeout(() => fetchQuote(false), 320);
+  }
+
+  async function fetchShieldWarnings(inMint, outMint) {
+    const box = $('shield-warnings');
+    if (!box) return;
+    const mints = Array.from(new Set([inMint, outMint].filter(Boolean)));
+    if (!mints.length) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+
+    const nowMs = Date.now();
+    const need = mints.filter(m => {
+      const hit = state.shieldCache.get(m);
+      return !hit || (nowMs - hit.ts) > 60000;
+    });
+
+    const seq = ++state.shieldReqId;
+    if (need.length) {
+      try {
+        const res = await api(`/api/jupiter/shield?mints=${encodeURIComponent(need.join(','))}`);
+        const wMap = res?.warnings || {};
+        for (const m of need) {
+          state.shieldCache.set(m, { ts: Date.now(), items: Array.isArray(wMap[m]) ? wMap[m] : [] });
+        }
+      } catch (_) {
+        // Keep cached values if shield check temporarily fails
+      }
+    }
+    if (seq !== state.shieldReqId) return;
+
+    const rows = [];
+    for (const m of mints) {
+      const items = state.shieldCache.get(m)?.items || [];
+      if (!items.length) continue;
+      const tok = getTokenMeta(m);
+      for (const w of items) {
+        const label = w?.type || w?.severity || 'SECURITY';
+        const msg = w?.message || w?.description || 'Token caution flagged by Jupiter Shield';
+        rows.push(
+          `<div class="shield-item">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0;margin-top:1px;">
+              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+              <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+            </svg>
+            <span><strong>${esc(tok.symbol)}</strong> · ${esc(label)}: ${esc(msg)}</span>
+          </div>`
+        );
+      }
+    }
+
+    if (rows.length) {
+      box.innerHTML = rows.join('');
+      box.hidden = false;
+    } else {
+      box.innerHTML = '';
+      box.hidden = true;
+    }
   }
 
   async function fetchQuote(withTaker = false) {
-    const inMint = $('in-token-sel')?.value;
-    const outMint = $('out-token-sel')?.value;
+    const inMint = state.inMint;
+    const outMint = state.outMint;
     const amt = Number($('in-amount-input')?.value);
     const outDisp = $('out-amount-display');
 
     if (!inMint || !outMint || inMint === outMint || !Number.isFinite(amt) || amt <= 0) {
-      outDisp.value = '—';
-      $('out-usd-est').textContent = '$0.00';
-      $('q-rate').textContent = '—';
-      $('q-impact').textContent = '—';
-      $('q-route').textContent = '—';
+      if (outDisp) outDisp.value = '—';
+      if ($('out-usd-est')) $('out-usd-est').textContent = '$0.00';
+      if ($('q-rate')) $('q-rate').textContent = '—';
+      if ($('q-impact')) {
+        $('q-impact').textContent = '—';
+        $('q-impact').className = '';
+      }
+      if ($('q-route')) $('q-route').textContent = '—';
+      if ($('q-fee')) $('q-fee').textContent = 'Ultra MEV-Protected';
+      if ($('q-basis-row')) $('q-basis-row').hidden = true;
       state.quote = null;
+      updateInputUsdEstimate();
+      syncCtaState();
       return null;
     }
 
-    const inTok = state.registry.find(t => t.mint === inMint) || { decimals: 6, symbol: 'IN' };
-    const outTok = state.registry.find(t => t.mint === outMint) || { decimals: 6, symbol: 'OUT' };
-    const rawAmt = Math.max(1, Math.round(amt * (10 ** inTok.decimals)));
+    const inTok = getTokenMeta(inMint);
+    const outTok = getTokenMeta(outMint);
+    const dec = Number.isFinite(Number(inTok.decimals)) ? Number(inTok.decimals) : 6;
+    const rawAmt = Math.max(1, Math.round(amt * (10 ** dec)));
 
+    const wallet = getWalletState();
     const reqSeq = ++state.quoteReqId;
     try {
-      const takerParam = withTaker && state.walletAddress ? `&taker=${encodeURIComponent(state.walletAddress)}` : '';
+      const takerParam = withTaker && wallet.address ? `&taker=${encodeURIComponent(wallet.address)}` : '';
       const q = await api(`/api/jupiter/quote?input_mint=${encodeURIComponent(inMint)}&output_mint=${encodeURIComponent(outMint)}&amount=${rawAmt}${takerParam}`);
       if (reqSeq !== state.quoteReqId && !withTaker) return q;
       state.quote = q;
+      resetQuoteCountdown();
 
-      outDisp.value = fmtPx(q.out_amount_ui, 6);
-      $('out-usd-est').textContent = q.out_usd != null ? `$${fmtPx(q.out_usd)}` : '—';
-      $('q-rate').textContent = q.effective_rate != null ? `1 ${inTok.symbol} = ${fmtPx(q.effective_rate, 6)} ${outTok.symbol}` : '—';
+      if (outDisp) outDisp.value = fmtPx(q.out_amount_ui, 6);
+      if ($('out-usd-est')) $('out-usd-est').textContent = q.out_usd != null ? `$${fmtPx(q.out_usd)}` : '—';
+      if ($('in-usd-est') && q.in_usd != null) $('in-usd-est').textContent = `$${fmtPx(q.in_usd)}`;
+      if ($('q-rate')) {
+        $('q-rate').textContent = q.effective_rate != null
+          ? `1 ${inTok.symbol} = ${fmtPx(q.effective_rate, 6)} ${outTok.symbol}`
+          : '—';
+      }
 
       const imp = q.price_impact_pct;
       const impEl = $('q-impact');
-      impEl.textContent = imp != null ? `${Number(imp).toFixed(3)}%` : '0.00%';
-      impEl.className = Math.abs(imp || 0) >= 1.0 ? 'neg' : 'pos';
+      if (impEl) {
+        const impNum = Number(imp || 0);
+        impEl.textContent = imp != null ? `${impNum.toFixed(3)}%` : '0.000%';
+        impEl.className = Math.abs(impNum) >= 1.5 ? 'neg' : Math.abs(impNum) >= 0.5 ? 'warn' : 'pos';
+      }
 
-      const routeText = (q.route_labels || []).map(r => `${r.label}${r.percent != null ? ` ${Math.round(r.percent)}%` : ''}`).join(' · ') || q.router;
-      $('q-route').textContent = routeText;
-      $('q-fee').textContent = `${q.fee_bps || 0} bps · ${q.gasless ? 'Gasless' : 'MEV Protected'}`;
+      const routeText = (q.route_labels || [])
+        .map(r => `${r.label}${r.percent != null ? ` ${Math.round(r.percent)}%` : ''}`)
+        .join(' → ') || q.router || 'Ultra';
+      if ($('q-route')) $('q-route').textContent = routeText;
+
+      const execMode = q.gasless ? 'Gasless' : 'MEV-Protected';
+      const routerName = (q.router || 'Ultra').toUpperCase();
+      if ($('q-fee')) {
+        $('q-fee').textContent = `${routerName} · ${q.fee_bps || 0} bps · ${execMode}`;
+      }
 
       const xTok = outTok.category === 'xstock' ? outTok : (inTok.category === 'xstock' ? inTok : null);
       const basisRow = $('q-basis-row');
-      if (xTok && xTok.basis_pct != null) {
-        basisRow.hidden = false;
-        $('q-basis').textContent = `${fmtPct(xTok.basis_pct)} vs ${xTok.underlying} ($${fmtPx(xTok.underlying_price)})`;
-      } else {
-        basisRow.hidden = true;
+      if (basisRow) {
+        if (xTok && xTok.basis_pct != null) {
+          basisRow.hidden = false;
+          const bEl = $('q-basis');
+          bEl.textContent = `${fmtPct(xTok.basis_pct)} vs ${xTok.underlying} ($${fmtPx(xTok.underlying_price)})`;
+          bEl.className = xTok.basis_pct < 0 ? 'pos' : 'neg';
+        } else {
+          basisRow.hidden = true;
+        }
       }
+      syncCtaState();
       return q;
     } catch (err) {
-      outDisp.value = 'Err';
-      $('q-route').textContent = err.message.slice(0, 48);
+      if (outDisp) outDisp.value = '—';
+      if ($('q-route')) $('q-route').textContent = err.message.slice(0, 48);
       state.quote = null;
+      syncCtaState();
       return null;
     }
   }
@@ -786,260 +964,364 @@
     el.innerHTML = msg;
   }
 
+  function clearSwapFeedback() {
+    const el = $('swap-feedback');
+    if (!el) return;
+    el.hidden = true;
+    el.innerHTML = '';
+  }
+
+  function syncCtaState() {
+    const btn = $('execute-swap-btn');
+    const sub = $('exec-subnote');
+    if (!btn) return;
+
+    if (state.executing) {
+      btn.disabled = true;
+      return;
+    }
+
+    const wallet = getWalletState();
+    const inTok = getTokenMeta(state.inMint);
+    const amt = Number($('in-amount-input')?.value);
+    const bal = getWalletBalance(state.inMint);
+
+    if (!wallet.connected || !wallet.address) {
+      btn.disabled = false;
+      btn.textContent = 'Connect Solana Wallet';
+      if (sub) sub.textContent = 'Connect Phantom, Solflare, Backpack, or Jupiter via Wallet Standard';
+      return;
+    }
+
+    if (wallet.mode === 'watch') {
+      btn.disabled = false;
+      btn.textContent = 'Connect Browser Wallet to Sign';
+      if (sub) sub.textContent = 'Watch-Only mode active · Signing requires a browser wallet extension';
+      return;
+    }
+
+    if (state.inMint === state.outMint) {
+      btn.disabled = true;
+      btn.textContent = 'Select Different Tokens';
+      return;
+    }
+
+    if (!Number.isFinite(amt) || amt <= 0) {
+      btn.disabled = true;
+      btn.textContent = 'Enter Swap Amount';
+      return;
+    }
+
+    if (amt > bal + 1e-12) {
+      btn.disabled = true;
+      btn.textContent = `Insufficient ${inTok.symbol} Balance`;
+      if (sub) sub.textContent = `Available: ${fmtBal(bal)} ${inTok.symbol}`;
+      return;
+    }
+
+    btn.disabled = false;
+    btn.textContent = 'Swap via Jupiter Ultra';
+    if (sub) sub.textContent = 'Non-custodial Solana VersionedTransaction · Signed locally in your wallet';
+  }
+
+  async function handlePrimaryCtaClick() {
+    const wallet = getWalletState();
+    if (!wallet.connected || wallet.mode !== 'wallet') {
+      window.AtlasWallet?.openModal?.();
+      return;
+    }
+    await executeSwap();
+  }
+
   async function executeSwap() {
-    const inMint = $('in-token-sel').value;
-    const outMint = $('out-token-sel').value;
-    const amt = Number($('in-amount-input').value);
-    const inTok = state.registry.find(t => t.mint === inMint) || { symbol: inMint.slice(0, 5), decimals: 6 };
-    const outTok = state.registry.find(t => t.mint === outMint) || { symbol: outMint.slice(0, 5), decimals: 6 };
+    const wallet = getWalletState();
+    if (!wallet.connected || wallet.mode !== 'wallet' || !wallet.address) {
+      window.AtlasWallet?.openModal?.();
+      return;
+    }
+
+    const inMint = state.inMint;
+    const outMint = state.outMint;
+    const amt = Number($('in-amount-input')?.value);
+    const inTok = getTokenMeta(inMint);
+    const outTok = getTokenMeta(outMint);
+    const bal = getWalletBalance(inMint);
 
     if (!Number.isFinite(amt) || amt <= 0) {
       showSwapFeedback('Please enter a valid positive amount.', 'err');
       return;
     }
+    if (amt > bal + 1e-12) {
+      syncCtaState();
+      return;
+    }
 
     const btn = $('execute-swap-btn');
+    state.executing = true;
     btn.disabled = true;
+    clearSwapFeedback();
 
     try {
-      if (state.tradeMode === 'paper') {
-        btn.textContent = 'Executing Paper Swap…';
-        const res = await api('/api/trading/paper/swap', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            input_mint: inMint,
-            output_mint: outMint,
-            ui_amount: amt,
-            input_symbol: inTok.symbol,
-            output_symbol: outTok.symbol,
-          }),
-        });
-        state.paperAccount = res.account;
-        renderAccountPanel();
-        loadTrades();
-        updateInputBalanceLabel();
-        drawPositionPriceLines();
-        const t = res.trade;
+      btn.textContent = 'Building Ultra Order…';
+      const q = await fetchQuote(true);
+      if (!q || !q.transaction || !q.request_id) {
+        throw new Error('No signable transaction returned. Verify wallet balance and SOL for network fees.');
+      }
+
+      btn.textContent = 'Awaiting Wallet Signature…';
+      const txBytes = base64ToUint8(q.transaction);
+      const signedBytes = await window.AtlasWallet.signTransaction(txBytes);
+      const signedB64 = uint8ToBase64(signedBytes);
+
+      btn.textContent = 'Submitting to Jupiter Ultra…';
+      const execRes = await api('/api/jupiter/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          signed_transaction: signedB64,
+          request_id: q.request_id,
+          input_mint: inMint,
+          output_mint: outMint,
+          input_symbol: inTok.symbol,
+          output_symbol: outTok.symbol,
+          input_amount: q.in_amount_ui,
+          output_amount: q.out_amount_ui,
+          usd_value: q.out_usd || q.in_usd,
+          price_impact_pct: q.price_impact_pct,
+          fee_bps: q.fee_bps,
+          route: (q.route_labels || []).map(r => r.label).join(' → ') || q.router || 'Jupiter Ultra v1',
+          wallet: wallet.address,
+        }),
+      });
+
+      if (execRes.status === 'Success' && execRes.signature) {
         showSwapFeedback(
-          `Paper Filled: ${fmtPx(t.input_amount, 4)} ${esc(t.input_symbol)} → <strong>${fmtPx(t.output_amount, 6)} ${esc(t.output_symbol)}</strong> via ${esc(t.route)}`,
+          `Swap confirmed: ${fmtPx(q.in_amount_ui, 4)} ${esc(inTok.symbol)} → <strong>${fmtPx(q.out_amount_ui, 6)} ${esc(outTok.symbol)}</strong> · <a href="https://solscan.io/tx/${esc(execRes.signature)}" target="_blank" rel="noopener">Solscan ↗</a>`,
           'ok'
         );
+        window.AtlasShell?.toast?.(`Swapped ${inTok.symbol} → ${outTok.symbol} on Solana`, 'pos');
+        await window.AtlasWallet.refreshBalances();
+        loadTrades();
       } else {
-        if (!state.walletProvider || !state.walletAddress) {
-          await connectWallet();
-          if (!state.walletAddress) throw new Error('Connect Phantom or Solflare first.');
-        }
-        if (typeof window.solanaWeb3 === 'undefined') {
-          throw new Error('@solana/web3.js CDN failed to load.');
-        }
-
-        btn.textContent = 'Building Ultra TX…';
-        const q = await fetchQuote(true);
-        if (!q || !q.transaction || !q.request_id) {
-          throw new Error('No signable transaction returned. Check wallet balance & gas SOL.');
-        }
-
-        btn.textContent = 'Sign in Wallet…';
-        const txBytes = base64ToUint8(q.transaction);
-        const tx = window.solanaWeb3.VersionedTransaction.deserialize(txBytes);
-        const signed = await state.walletProvider.signTransaction(tx);
-        const signedB64 = uint8ToBase64(signed.serialize());
-
-        btn.textContent = 'Submitting to Jupiter Ultra…';
-        const execRes = await api('/api/jupiter/execute', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            signed_transaction: signedB64,
-            request_id: q.request_id,
-            input_mint: inMint,
-            output_mint: outMint,
-            input_symbol: inTok.symbol,
-            output_symbol: outTok.symbol,
-            input_amount: q.in_amount_ui,
-            output_amount: q.out_amount_ui,
-            usd_value: q.out_usd || q.in_usd,
-            price_impact_pct: q.price_impact_pct,
-            fee_bps: q.fee_bps,
-            route: (q.route_labels || []).map(r => r.label).join(' → ') || q.router,
-            wallet: state.walletAddress,
-          }),
-        });
-
-        if (execRes.status === 'Success' && execRes.signature) {
-          showSwapFeedback(
-            `Confirmed! <a href="https://solscan.io/tx/${esc(execRes.signature)}" target="_blank" rel="noopener">View on Solscan ↗</a>`,
-            'ok'
-          );
-          await loadWalletBalances();
-          loadTrades();
-        } else {
-          showSwapFeedback(`Execution Result: ${esc(JSON.stringify(execRes))}`, 'err');
-        }
+        const errMsg = execRes.error || execRes.message || JSON.stringify(execRes);
+        showSwapFeedback(`Execution status: ${esc(errMsg)}`, 'err');
+        window.AtlasShell?.toast?.('Swap did not confirm cleanly', 'warn');
       }
     } catch (err) {
       showSwapFeedback(esc(err.message), 'err');
+      window.AtlasShell?.toast?.(err.message, 'neg');
     } finally {
-      btn.disabled = false;
-      syncModeUi();
+      state.executing = false;
+      syncCtaState();
     }
   }
 
-  function detectWalletProvider() {
-    if (window.phantom?.solana?.isPhantom) return window.phantom.solana;
-    if (window.solana) return window.solana;
-    if (window.solflare?.isSolflare) return window.solflare;
-    if (window.backpack?.solana) return window.backpack.solana;
-    return null;
-  }
+  // --- Wallet Holdings & Live Executions ---
+  function renderHoldings() {
+    const listEl = $('positions-list');
+    const eqEl = $('acct-equity');
+    if (!listEl || !eqEl) return;
 
-  async function connectWallet() {
-    const provider = detectWalletProvider();
-    if (!provider) {
-      showSwapFeedback('No Solana wallet detected. Install <a href="https://phantom.app" target="_blank" rel="noopener">Phantom</a> or <a href="https://solflare.com" target="_blank" rel="noopener">Solflare</a>, or use Paper Mode.', 'err');
+    const w = getWalletState();
+    if (!w.connected || !w.address) {
+      eqEl.textContent = 'Not Connected';
+      listEl.innerHTML = '<div class="muted-xs">Connect a Solana wallet or watch address to view live SPL &amp; Token-2022 balances.</div>';
       return;
     }
-    try {
-      const resp = await provider.connect();
-      const pk = (resp?.publicKey || provider.publicKey)?.toString();
-      if (!pk) throw new Error('Wallet public key unavailable');
-      state.walletProvider = provider;
-      state.walletAddress = pk;
-      state.tradeMode = 'live';
-      $('wallet-btn').classList.add('is-connected');
-      $('wallet-btn-label').textContent = `${pk.slice(0, 4)}…${pk.slice(-4)}`;
-      syncModeUi();
-      await loadWalletBalances();
-    } catch (err) {
-      showSwapFeedback(`Wallet connection cancelled: ${esc(err.message)}`, 'err');
+
+    if (w.loadingBalances && !(w.balances || []).length) {
+      eqEl.textContent = 'Syncing…';
+      listEl.innerHTML = '<div class="muted-xs">Fetching on-chain SOL, SPL &amp; Token-2022 balances…</div>';
+      return;
     }
-  }
 
-  async function loadWalletBalances() {
-    if (!state.walletAddress) return;
-    try {
-      const res = await api(`/api/jupiter/balances/${encodeURIComponent(state.walletAddress)}`);
-      state.walletBalances = res.balances || [];
-      renderAccountPanel(res.total_usd);
-      updateInputBalanceLabel();
-    } catch (err) {
-      showSwapFeedback(`RPC Balance Error: ${esc(err.message)}`, 'err');
+    eqEl.textContent = w.totalUsd != null ? `$${fmtPx(w.totalUsd)}` : window.AtlasWallet.shortAddress(w.address);
+
+    const rows = w.balances || [];
+    if (!rows.length) {
+      listEl.innerHTML = '<div class="muted-xs">No non-zero SPL or Token-2022 balances found on Mainnet.</div>';
+      return;
     }
-  }
 
-  async function loadPaperAccount() {
-    try {
-      state.paperAccount = await api('/api/trading/paper/account');
-      if (state.tradeMode === 'paper') {
-        renderAccountPanel();
-        updateInputBalanceLabel();
-        drawPositionPriceLines();
-      }
-    } catch (_) {}
-  }
-
-  function renderAccountPanel(liveTotalUsd = null) {
-    const listEl = $('positions-list');
-    if (!listEl) return;
-
-    if (state.tradeMode === 'paper') {
-      const acct = state.paperAccount;
-      if (!acct) return;
-      $('acct-title').textContent = 'Paper Portfolio';
-      const pnlCls = acct.total_pnl_usd > 0 ? 'pos' : acct.total_pnl_usd < 0 ? 'neg' : 'neu';
-      $('acct-equity').innerHTML = `$${fmtPx(acct.equity_usd)} <span class="${pnlCls}">(${fmtPct(acct.total_pnl_pct)})</span>`;
-      $('mode-badge-text').textContent = `PAPER $${fmtCompact(acct.equity_usd)}`;
-
-      const positions = acct.positions || [];
-      listEl.innerHTML = positions.length
-        ? positions.map(p => {
-          const isStable = p.mint === USDC_MINT;
-          const pCls = p.pnl_usd > 0 ? 'pos' : p.pnl_usd < 0 ? 'neg' : 'neu';
-          return `<div class="pos-row">
-            <div class="pos-left">
-              <strong>${esc(p.symbol)}</strong>
-              <span class="muted-xs">${fmtPx(p.amount, 5)} · Avg $${fmtPx(p.avg_cost_usd)}</span>
-            </div>
-            <div class="pos-right">
-              <span>$${fmtPx(p.usd_value)}</span>
-              ${isStable
-                ? '<span class="muted-xs">Cash</span>'
-                : `<span class="${pCls}">${p.pnl_usd >= 0 ? '+' : ''}$${fmtPx(p.pnl_usd)} (${fmtPct(p.pnl_pct)})</span>`}
-              ${!isStable ? `<button type="button" class="mini-btn" data-close-pos="${esc(p.mint)}" data-close-amt="${p.amount}">Sell 100%</button>` : ''}
-            </div>
-          </div>`;
-        }).join('')
-        : '<div class="muted-xs">No positions</div>';
-    } else {
-      $('acct-title').textContent = 'Solana Live Wallet';
-      $('acct-equity').innerHTML = liveTotalUsd != null ? `$${fmtPx(liveTotalUsd)}` : 'Connected';
-      const rows = state.walletBalances || [];
-      listEl.innerHTML = rows.length
-        ? rows.map(b => `<div class="pos-row">
-            <div class="pos-left">
-              <strong>${esc(b.symbol)}</strong>
-              <span class="muted-xs">${fmtPx(b.ui_amount, 5)} · ${esc(b.program)}</span>
-            </div>
-            <div class="pos-right">
-              <span>${b.usd_value != null ? '$' + fmtPx(b.usd_value) : '—'}</span>
-              <button type="button" class="mini-btn" data-close-pos="${esc(b.mint)}" data-close-amt="${b.ui_amount}">Sell</button>
-            </div>
-          </div>`).join('')
-        : '<div class="muted-xs">No SPL / Token-2022 balances found on Mainnet.</div>';
-    }
+    listEl.innerHTML = rows.map(b => {
+      const tok = getTokenMeta(b.mint);
+      const isStable = b.mint === USDC_MINT || b.mint === 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+      return `<div class="pos-row">
+        <div class="pos-left-row">
+          <span class="tok-avatar">${renderTokenAvatarInner({ ...tok, icon: b.icon || tok.icon, symbol: b.symbol })}</span>
+          <div class="pos-left">
+            <strong>${esc(b.symbol)}</strong>
+            <span class="muted-xs atlas-num">${fmtBal(Number(b.ui_amount || 0))} · ${esc(b.program || 'spl')}</span>
+          </div>
+        </div>
+        <div class="pos-right-inline">
+          <div class="pos-right">
+            <span>${b.usd_value != null ? '$' + fmtPx(b.usd_value) : '—'}</span>
+          </div>
+          ${!isStable && Number(b.ui_amount || 0) > 0
+            ? `<button type="button" class="atlas-btn atlas-btn-sm" data-close-pos="${esc(b.mint)}" data-close-amt="${esc(b.ui_amount)}">Sell</button>`
+            : ''}
+        </div>
+      </div>`;
+    }).join('');
   }
 
   async function loadTrades() {
     try {
-      const res = await api('/api/trading/trades?limit=15');
+      const res = await api('/api/trading/trades?mode=live&limit=15');
       const trades = res.trades || [];
-      $('trades-count').textContent = `${trades.length} fills`;
+      if ($('trades-count')) $('trades-count').textContent = `${trades.length} fill${trades.length === 1 ? '' : 's'}`;
       const el = $('trades-list');
+      if (!el) return;
       el.innerHTML = trades.length
         ? trades.map(t => `<div class="trade-row">
             <div class="pos-left">
               <strong><span class="${t.side === 'BUY' ? 'pos' : 'neg'}">${esc(t.side)}</span> ${esc(t.output_symbol)}</strong>
-              <span class="muted-xs">${esc(t.mode.toUpperCase())} · ${esc(t.route || 'Jupiter')}</span>
+              <span class="muted-xs">${esc(t.route || 'Jupiter Ultra')}</span>
             </div>
             <div class="pos-right">
               <span>${fmtPx(t.output_amount, 4)} ${esc(t.output_symbol)}</span>
               <span class="muted-xs">${t.usd_value != null ? '$' + fmtPx(t.usd_value) : ''}${t.tx_signature ? ` · <a href="https://solscan.io/tx/${esc(t.tx_signature)}" target="_blank" rel="noopener">TX ↗</a>` : ''}</span>
             </div>
           </div>`).join('')
-        : '<div class="muted-xs">No executions yet. Execute your first swap above.</div>';
+        : '<div class="muted-xs">No live Solana executions recorded yet.</div>';
     } catch (_) {}
   }
 
-  function syncModeUi() {
-    const isLive = state.tradeMode === 'live';
-    const badge = $('mode-switch-btn');
-    badge.classList.toggle('is-live', isLive);
-    badge.classList.toggle('is-paper', !isLive);
-    if (isLive) {
-      $('mode-badge-text').textContent = state.walletAddress ? 'LIVE SOLANA' : 'LIVE (NO WALLET)';
-    } else if (state.paperAccount) {
-      $('mode-badge-text').textContent = `PAPER $${fmtCompact(state.paperAccount.equity_usd)}`;
-    } else {
-      $('mode-badge-text').textContent = 'PAPER $10K';
+  // --- Jupiter Token Selector Modal ---
+  function openTokenModal(side) {
+    state.tokenModalSide = side;
+    state.tokenModalCat = 'all';
+    state.tokenRemoteHits = [];
+    document.querySelectorAll('#token-cat-chips .chip').forEach(c => {
+      c.classList.toggle('is-active', c.dataset.tokCat === 'all');
+    });
+    const title = $('token-modal-title');
+    if (title) title.textContent = side === 'in' ? 'Select Pay Token' : 'Select Receive Token';
+    const inp = $('token-search-input');
+    if (inp) inp.value = '';
+    $('token-modal').hidden = false;
+    renderTokenModal('');
+    setTimeout(() => inp?.focus(), 30);
+  }
+
+  function renderTokenModal(query = '') {
+    const listEl = $('token-modal-list');
+    if (!listEl) return;
+
+    const q = String(query || '').trim().toLowerCase();
+    const activeMint = state.tokenModalSide === 'in' ? state.inMint : state.outMint;
+
+    const combined = [];
+    const seen = new Set();
+
+    // Include wallet balance tokens first if not already in registry
+    for (const b of getWalletState().balances || []) {
+      if (!b.mint || seen.has(b.mint)) continue;
+      const inReg = state.registry.find(r => r.mint === b.mint);
+      if (inReg) continue;
+      seen.add(b.mint);
+      combined.push({
+        mint: b.mint,
+        symbol: b.symbol || shortMint(b.mint),
+        name: b.name || 'Wallet Token',
+        decimals: b.decimals ?? 6,
+        icon: b.icon || null,
+        usd_price: b.usd_price ?? null,
+        category: b.category || 'crypto',
+        verified: false,
+      });
     }
 
-    const btn = $('execute-swap-btn');
-    btn.classList.toggle('is-live-ready', isLive);
-    btn.textContent = isLive
-      ? (state.walletAddress ? 'Sign & Execute on Solana (Jupiter Ultra)' : 'Connect Wallet to Trade Live')
-      : 'Execute Paper Swap';
-    $('exec-subnote').textContent = isLive
-      ? 'Non-custodial Solana VersionedTransaction · Sign directly in Phantom/Solflare'
-      : 'Real-time Jupiter Ultra v1 pricing · Simulated $10k paper balance';
-    $('reset-paper-btn').hidden = isLive;
-
-    if (isLive) {
-      renderAccountPanel();
-    } else {
-      loadPaperAccount();
+    for (const t of [...state.registry, ...state.tokenRemoteHits]) {
+      if (!t?.mint || seen.has(t.mint)) continue;
+      seen.add(t.mint);
+      combined.push(t);
     }
-    updateInputBalanceLabel();
+
+    const filtered = combined.filter(t => {
+      if (state.tokenModalCat !== 'all' && t.category !== state.tokenModalCat) return false;
+      if (!q) return true;
+      return (
+        String(t.symbol || '').toLowerCase().includes(q) ||
+        String(t.name || '').toLowerCase().includes(q) ||
+        String(t.mint || '').toLowerCase().includes(q)
+      );
+    });
+
+    // Sort: active wallet balances first, then verified registry order
+    filtered.sort((a, b) => {
+      const balA = getWalletBalance(a.mint);
+      const balB = getWalletBalance(b.mint);
+      if ((balB > 0) !== (balA > 0)) return balB > 0 ? 1 : -1;
+      if (balB > 0 && balA > 0) {
+        const usdA = balA * (a.usd_price || 0);
+        const usdB = balB * (b.usd_price || 0);
+        if (usdB !== usdA) return usdB - usdA;
+      }
+      return 0;
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="muted-xs" style="padding:14px;text-align:center;">No matching Solana tokens. Paste a Base58 mint address to query Jupiter Ultra.</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered.slice(0, 60).map(t => {
+      const bal = getWalletBalance(t.mint);
+      const isSel = t.mint === activeMint;
+      const verifiedIcon = t.verified
+        ? `<span class="verified-dot" title="Verified Jupiter Token"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="20 6 9 17 4 12"/></svg></span>`
+        : '';
+      const catTag = t.category === 'xstock' ? 'xStock' : t.category === 'stable' ? 'Stable' : 'Solana';
+      return `<button type="button" class="tok-modal-row${isSel ? ' is-selected' : ''}" data-pick-mint="${esc(t.mint)}">
+        <div class="pos-left-row">
+          <span class="tok-avatar tok-avatar-lg">${renderTokenAvatarInner(t)}</span>
+          <div class="pos-left">
+            <div style="display:flex;align-items:center;gap:5px;">
+              <strong>${esc(t.symbol)}</strong>
+              ${verifiedIcon}
+              <span class="atlas-badge" style="font-size:9px;padding:1px 5px;">${esc(catTag)}</span>
+            </div>
+            <div class="tok-modal-sub">
+              <span>${esc(t.name)}</span>
+              <span>·</span>
+              <span class="atlas-num">${esc(shortMint(t.mint))}</span>
+            </div>
+          </div>
+        </div>
+        <div class="pos-right">
+          <span>${bal > 0 ? fmtBal(bal) : (t.usd_price != null ? '$' + fmtPx(t.usd_price) : '—')}</span>
+          <span class="muted-xs">${bal > 0 && t.usd_price != null ? '$' + fmtPx(bal * t.usd_price) : (t.usd_price != null ? '$' + fmtPx(t.usd_price) : '')}</span>
+        </div>
+      </button>`;
+    }).join('');
+  }
+
+  function scheduleTokenRemoteSearch(rawQuery) {
+    clearTimeout(state.tokenSearchTimer);
+    const q = String(rawQuery || '').trim();
+    if (q.length < 2) {
+      state.tokenRemoteHits = [];
+      renderTokenModal(q);
+      return;
+    }
+    const seq = ++state.tokenSearchSeq;
+    const delay = BASE58_RE.test(q) ? 80 : 220;
+    state.tokenSearchTimer = setTimeout(async () => {
+      try {
+        const res = await api(`/api/jupiter/search?query=${encodeURIComponent(q)}`);
+        if (seq !== state.tokenSearchSeq) return;
+        const hits = res.tokens || [];
+        state.tokenRemoteHits = hits;
+        for (const t of hits) {
+          if (t?.mint && !state.registry.some(r => r.mint === t.mint)) {
+            state.registry.push(t);
+          }
+        }
+        renderTokenModal(q);
+      } catch (_) {}
+    }, delay);
   }
 
   // --- Signals, Markets & Heatmap ---
@@ -1047,22 +1329,26 @@
     try {
       const res = await api(`/api/signals?symbol=${encodeURIComponent(sym)}`);
       state.signals = res.signals || [];
-      $('signals-count').textContent = String(state.signals.length);
+      if ($('signals-count')) $('signals-count').textContent = String(state.signals.length);
       const host = $('signals-list');
+      if (!host) return;
       host.innerHTML = state.signals.length
-        ? state.signals.map(s => `<div class="signal-card">
+        ? state.signals.map(s => {
+          const dirCls = s.direction === 'LONG' ? 'atlas-badge-pos' : 'atlas-badge-neg';
+          return `<div class="signal-card">
             <div class="sig-top">
-              <span class="sig-badge ${esc(s.direction)}">${esc(s.direction)} · ${esc(s.category)}</span>
-              <span class="muted-xs">${esc(s.metric_label)}: <strong>${esc(s.metric_value)}</strong></span>
+              <span class="atlas-badge ${dirCls}">${esc(s.direction)} · ${esc(s.category)}</span>
+              <span class="muted-xs">${esc(s.metric_label)}: <strong class="atlas-num">${esc(s.metric_value)}</strong></span>
             </div>
             <div class="sig-title">${esc(s.title)}</div>
             <div class="sig-desc">${esc(s.rationale)}</div>
             <div class="sig-foot">
               <span class="muted-xs">${esc(s.asset_class)}</span>
-              <button type="button" class="mini-btn" data-trade-signal="${esc(s.id)}">Load ${esc(s.trade_symbol)} →</button>
+              <button type="button" class="atlas-btn atlas-btn-sm" data-trade-signal="${esc(s.id)}">Load ${esc(s.trade_symbol)} →</button>
             </div>
-          </div>`).join('')
-        : '<div class="muted-xs">No active outlier setups right now.</div>';
+          </div>`;
+        }).join('')
+        : '<div class="muted-xs">No active quantitative outlier setups right now.</div>';
     } catch (_) {}
   }
 
@@ -1076,7 +1362,7 @@
       state.registry = regRes.tokens || [];
       state.perpMarkets = perpsRes.markets || [];
       state.tradfiUniverse = uniRes.universe || [];
-      populateTokenSelects(true);
+      renderTokenPills();
       renderMarketsList();
     } catch (_) {}
   }
@@ -1088,7 +1374,7 @@
 
     if (state.mktTab === 'perps') {
       const rows = state.perpMarkets.filter(m => !q || m.symbol.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
-      listEl.innerHTML = rows.map(m => `<div class="mkt-row" data-pick-symbol="${esc(m.symbol)}">
+      listEl.innerHTML = rows.map(m => `<button type="button" class="mkt-row" data-pick-symbol="${esc(m.symbol)}">
           <div class="pos-left">
             <strong>${esc(m.symbol)}</strong>
             <span class="muted-xs">Vol $${fmtCompact(m.volume_24h_usd)} · Fund ${m.funding_8h_pct != null ? (m.funding_8h_pct > 0 ? '+' : '') + m.funding_8h_pct.toFixed(4) + '%' : '—'}</span>
@@ -1097,22 +1383,25 @@
             <span>$${fmtPx(m.price)}</span>
             <span class="${m.change_24h_pct >= 0 ? 'pos' : 'neg'}">${fmtPct(m.change_24h_pct)}</span>
           </div>
-        </div>`).join('');
+        </button>`).join('') || '<div class="muted-xs">No matching perp markets.</div>';
     } else if (state.mktTab === 'xstocks') {
       const rows = state.registry.filter(t => t.category === 'xstock' && (!q || t.symbol.toLowerCase().includes(q) || t.name.toLowerCase().includes(q)));
-      listEl.innerHTML = rows.map(t => `<div class="mkt-row" data-pick-symbol="${esc(t.symbol)}">
-          <div class="pos-left">
-            <strong>${esc(t.symbol)}</strong>
-            <span class="muted-xs">${esc(t.name)} · Basis ${t.basis_pct != null ? fmtPct(t.basis_pct) : 'n/a'}</span>
+      listEl.innerHTML = rows.map(t => `<button type="button" class="mkt-row" data-pick-symbol="${esc(t.symbol)}">
+          <div class="pos-left-row">
+            <span class="tok-avatar">${renderTokenAvatarInner(t)}</span>
+            <div class="pos-left">
+              <strong>${esc(t.symbol)}</strong>
+              <span class="muted-xs">${esc(t.name)} · Basis ${t.basis_pct != null ? fmtPct(t.basis_pct) : 'n/a'}</span>
+            </div>
           </div>
           <div class="pos-right">
             <span>$${fmtPx(t.usd_price)}</span>
             <span class="${(t.change_24h || 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(t.change_24h)}</span>
           </div>
-        </div>`).join('');
+        </button>`).join('') || '<div class="muted-xs">No matching xStocks.</div>';
     } else {
       const rows = state.tradfiUniverse.filter(u => !q || u.symbol.toLowerCase().includes(q) || u.name.toLowerCase().includes(q));
-      listEl.innerHTML = rows.map(u => `<div class="mkt-row" data-pick-symbol="${esc(u.symbol)}">
+      listEl.innerHTML = rows.map(u => `<button type="button" class="mkt-row" data-pick-symbol="${esc(u.symbol)}">
           <div class="pos-left">
             <strong>${esc(u.symbol)}</strong>
             <span class="muted-xs">${esc(u.name)} · ${esc(u.type)}</span>
@@ -1121,7 +1410,7 @@
             <span>${fmtPx(u.price)} ${esc(u.currency || '')}</span>
             <span class="${(u.change_pct || 0) >= 0 ? 'pos' : 'neg'}">${fmtPct(u.change_pct)}</span>
           </div>
-        </div>`).join('');
+        </button>`).join('') || '<div class="muted-xs">No matching TradFi markets.</div>';
     }
   }
 
@@ -1147,7 +1436,7 @@
       ];
       grid.innerHTML = items.map(it => {
         const p = it.pct || 0;
-        const alpha = Math.min(0.45, 0.10 + Math.abs(p) * 0.04);
+        const alpha = Math.min(0.36, 0.08 + Math.abs(p) * 0.035);
         const bg = p >= 0 ? `rgba(34, 197, 94, ${alpha.toFixed(2)})` : `rgba(239, 68, 68, ${alpha.toFixed(2)})`;
         return `<button type="button" class="hm-tile" style="background:${bg}" data-pick-symbol="${esc(it.symbol)}">
             <span class="hm-sym">${esc(it.symbol)}</span>
@@ -1165,7 +1454,7 @@
     if (!listEl) return;
     const q = query.trim().toLowerCase();
 
-    let items = [];
+    const items = [];
     if (state.searchCat === 'all' || state.searchCat === 'perps') {
       items.push(...state.perpMarkets.map(p => ({
         symbol: p.symbol,
@@ -1197,26 +1486,26 @@
       items.push(...state.tradfiUniverse.map(u => ({
         symbol: u.symbol,
         name: `${u.name} (${u.type})`,
-        tag: u.region,
+        tag: u.region || 'TRADFI',
         price: fmtPx(u.price),
         pct: u.change_pct,
       })));
     }
 
-    let filtered = items.filter(it => !q || it.symbol.toLowerCase().includes(q) || it.name.toLowerCase().includes(q));
+    const filtered = items.filter(it => !q || it.symbol.toLowerCase().includes(q) || it.name.toLowerCase().includes(q));
     if (q.length >= 2 && filtered.length < 3) {
       try {
         const res = await api(`/api/jupiter/search?query=${encodeURIComponent(query.trim())}`);
         for (const t of res.tokens || []) {
-          if (!state.registry.some(r => r.mint === t.mint)) {
+          if (t?.mint && !state.registry.some(r => r.mint === t.mint)) {
             state.registry.push(t);
-            populateTokenSelects(true);
           }
           if (!filtered.some(f => f.symbol === t.symbol)) {
             filtered.push({
               symbol: t.symbol,
-              name: `${t.name} (${t.mint.slice(0, 6)}…)`,
-              tag: 'JUP',
+              name: `${t.name} (${shortMint(t.mint)})`,
+              tag: 'JUPITER',
+              mint: t.mint,
               price: t.usd_price != null ? '$' + fmtPx(t.usd_price) : '—',
               pct: null,
             });
@@ -1225,25 +1514,29 @@
       } catch (_) {}
     }
 
-    listEl.innerHTML = filtered.slice(0, 60).map(it => `<div class="mkt-row" data-pick-symbol="${esc(it.symbol)}">
+    listEl.innerHTML = filtered.slice(0, 60).map(it => `<button type="button" class="mkt-row" data-pick-symbol="${esc(it.symbol)}"${it.mint ? ` data-pick-mint-hint="${esc(it.mint)}"` : ''}>
         <div class="pos-left">
-          <strong>${esc(it.symbol)} <span class="chip">${esc(it.tag)}</span></strong>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <strong>${esc(it.symbol)}</strong>
+            <span class="atlas-badge" style="font-size:9.5px;padding:1px 5px;">${esc(it.tag)}</span>
+          </div>
           <span class="muted-xs">${esc(it.name)}</span>
         </div>
         <div class="pos-right">
           <span>${esc(it.price)}</span>
           <span class="${(it.pct || 0) >= 0 ? 'pos' : 'neg'}">${it.pct != null ? fmtPct(it.pct) : ''}</span>
         </div>
-      </div>`).join('') || '<div class="muted-xs">No matching instruments.</div>';
+      </button>`).join('') || '<div class="muted-xs" style="padding:12px;text-align:center;">No matching instruments.</div>';
   }
 
-  async function addCompareOverlay() {
-    const target = prompt('Compare symbol (e.g. BTCUSDT, ETHUSDT, SPY):', state.symbol === 'BTCUSDT' ? 'ETHUSDT' : 'BTCUSDT');
+  async function addCompareOverlay(targetSymbol) {
+    const target = String(targetSymbol || '').trim().toUpperCase();
     if (!target || !state.chart || !state.chartData?.candles?.length) return;
     try {
-      const cmp = await api(`/api/crypto/chart/${encodeURIComponent(target.trim().toUpperCase())}?interval=${encodeURIComponent(state.interval)}&limit=200`);
+      const cmp = await api(`/api/crypto/chart/${encodeURIComponent(target)}?interval=${encodeURIComponent(state.interval)}&limit=200`);
       if (state.compareSeries) {
         state.chart.removeSeries(state.compareSeries);
+        state.compareSeries = null;
       }
       const baseMain = state.chartData.candles[0].close;
       const cmpMap = new Map(cmp.candles.map(c => [c.time, c.close]));
@@ -1260,34 +1553,62 @@
         title: `vs ${cmp.symbol}`,
       }, 0);
       state.compareSeries.setData(lineData);
+      window.AtlasShell?.toast?.(`Added comparison overlay: ${cmp.symbol}`, 'info');
     } catch (err) {
-      showSwapFeedback(`Compare failed: ${esc(err.message)}`, 'err');
+      window.AtlasShell?.toast?.(`Compare failed: ${err.message}`, 'neg');
     }
+  }
+
+  function openSymbolModal(mode = 'switch') {
+    state.symbolModalMode = mode;
+    const title = $('symbol-modal-title');
+    if (title) title.textContent = mode === 'compare' ? 'Compare Overlay Market' : 'Select Market';
+    $('symbol-modal').hidden = false;
+    $('symbol-search-input').value = '';
+    renderSymbolModal('');
+    setTimeout(() => $('symbol-search-input').focus(), 40);
+  }
+
+  function handleGlobalSearchSelect(item) {
+    if (!item) return false;
+    if (item.mint && !state.registry.some(r => r.mint === item.mint)) {
+      state.registry.push({
+        mint: item.mint,
+        symbol: item.symbol,
+        name: item.name || item.symbol,
+        decimals: 6,
+        usd_price: typeof item.price === 'number' ? item.price : null,
+        category: item.category === 'xstock' ? 'xstock' : 'crypto',
+        verified: item.kind !== 'JUPITER',
+      });
+    }
+
+    if (item.kind === 'JUPITER' && item.mint) {
+      syncJupiterPairToSymbol(item.symbol, item.mint);
+      window.AtlasShell?.toast?.(`Loaded ${item.symbol} into Jupiter Swap`, 'info');
+      return true;
+    }
+
+    if (item.symbol) {
+      loadChart(item.symbol, state.interval).then(() => {
+        if (item.mint && item.mint !== USDC_MINT) {
+          syncJupiterPairToSymbol(item.symbol, item.mint);
+        }
+      });
+    }
+    return true;
   }
 
   // --- Event Binding ---
   function bindEvents() {
-    $('drawer-btn')?.addEventListener('click', () => $('nav-drawer').hidden = false);
-    $('wallet-btn')?.addEventListener('click', connectWallet);
-    $('mode-switch-btn')?.addEventListener('click', () => {
-      state.tradeMode = state.tradeMode === 'paper' ? 'live' : 'paper';
-      syncModeUi();
-    });
-
     $('dock-toggle-btn')?.addEventListener('click', () => {
       const dock = $('right-dock');
       dock.classList.toggle('is-collapsed');
-      $('dock-toggle-btn').classList.toggle('is-active', !dock.classList.contains('is-collapsed'));
+      $('dock-toggle-btn').classList.toggle('is-dock-open', !dock.classList.contains('is-collapsed'));
     });
 
-    $('symbol-btn')?.addEventListener('click', () => {
-      $('symbol-modal').hidden = false;
-      $('symbol-search-input').value = '';
-      renderSymbolModal('');
-      setTimeout(() => $('symbol-search-input').focus(), 40);
-    });
-
-    $('compare-btn')?.addEventListener('click', addCompareOverlay);
+    $('symbol-btn')?.addEventListener('click', () => openSymbolModal('switch'));
+    $('compare-btn')?.addEventListener('click', () => openSymbolModal('compare'));
 
     $('tf-group')?.addEventListener('click', e => {
       const btn = e.target.closest('.tf-btn');
@@ -1309,7 +1630,15 @@
     $('indicators-btn')?.addEventListener('click', e => {
       e.stopPropagation();
       const pop = $('indicators-popover');
-      pop.hidden = !pop.hidden;
+      const btn = $('indicators-btn');
+      if (!pop || !btn) return;
+      const willShow = pop.hidden;
+      pop.hidden = !willShow;
+      if (willShow) {
+        const rect = btn.getBoundingClientRect();
+        pop.style.top = `${Math.round(rect.bottom + 6)}px`;
+        pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 264, Math.round(rect.left)))}px`;
+      }
     });
 
     document.addEventListener('click', e => {
@@ -1329,14 +1658,17 @@
 
     $('heatmap-btn')?.addEventListener('click', () => {
       const hm = $('heatmap-overlay');
+      const slider = $('heatmap-opacity');
       state.heatmapOpen = !state.heatmapOpen;
       hm.hidden = !state.heatmapOpen;
+      if (slider) slider.hidden = !state.heatmapOpen;
       $('heatmap-btn').classList.toggle('is-active', state.heatmapOpen);
       if (state.heatmapOpen) renderHeatmap();
     });
     $('heatmap-close-btn')?.addEventListener('click', () => {
       state.heatmapOpen = false;
       $('heatmap-overlay').hidden = true;
+      if ($('heatmap-opacity')) $('heatmap-opacity').hidden = true;
       $('heatmap-btn').classList.remove('is-active');
     });
     $('heatmap-opacity')?.addEventListener('input', e => {
@@ -1377,22 +1709,19 @@
       const tab = e.target.closest('.dock-tab');
       if (!tab) return;
       const target = tab.dataset.dockTab;
-      document.querySelectorAll('.dock-tab').forEach(t => t.classList.toggle('is-active', t === tab));
+      document.querySelectorAll('.dock-tab').forEach(t => {
+        const active = t === tab;
+        t.classList.toggle('is-active', active);
+        t.setAttribute('aria-selected', String(active));
+      });
       document.querySelectorAll('.dock-pane').forEach(p => {
-        p.hidden = p.id !== `dock-pane-${target}`;
-        p.classList.toggle('is-active', p.id === `dock-pane-${target}`);
+        const active = p.id === `dock-pane-${target}`;
+        p.hidden = !active;
+        p.classList.toggle('is-active', active);
       });
     });
 
-    // Jupiter ticket interactions
-    $('swap-cat-chips')?.addEventListener('click', e => {
-      const chip = e.target.closest('.chip');
-      if (!chip) return;
-      state.tokCat = chip.dataset.tokCat;
-      document.querySelectorAll('#swap-cat-chips .chip').forEach(c => c.classList.toggle('is-active', c === chip));
-      populateTokenSelects(false);
-    });
-
+    // Jupiter Swap interactions
     $('side-buy-btn')?.addEventListener('click', () => {
       state.side = 'buy';
       $('side-buy-btn').classList.add('is-active');
@@ -1407,42 +1736,51 @@
       syncJupiterPairToSymbol(state.symbol);
     });
 
-    $('in-token-sel')?.addEventListener('change', () => {
-      updateInputBalanceLabel();
-      scheduleQuote();
-    });
-    $('out-token-sel')?.addEventListener('change', scheduleQuote);
+    $('in-token-btn')?.addEventListener('click', () => openTokenModal('in'));
+    $('out-token-btn')?.addEventListener('click', () => openTokenModal('out'));
     $('in-amount-input')?.addEventListener('input', scheduleQuote);
+    $('refresh-quote-btn')?.addEventListener('click', () => fetchQuote(false));
 
     $('flip-tokens-btn')?.addEventListener('click', () => {
-      const inS = $('in-token-sel');
-      const outS = $('out-token-sel');
-      const tmp = inS.value;
-      inS.value = outS.value;
-      outS.value = tmp;
-      updateInputBalanceLabel();
-      scheduleQuote();
+      const prevIn = state.inMint;
+      state.inMint = state.outMint;
+      state.outMint = prevIn;
+      state.side = state.inMint === USDC_MINT ? 'buy' : 'sell';
+      $('side-buy-btn')?.classList.toggle('is-active', state.side === 'buy');
+      $('side-sell-btn')?.classList.toggle('is-active', state.side === 'sell');
+      renderTokenPills();
+      fetchShieldWarnings(state.inMint, state.outMint);
+      fetchQuote(false);
     });
 
-    document.querySelector('.pct-row')?.addEventListener('click', e => {
-      const btn = e.target.closest('.pct-btn');
-      if (!btn) return;
-      const pct = Number(btn.dataset.pct);
-      const bal = getAvailableBalance($('in-token-sel').value);
-      const val = Number((bal * pct).toFixed(6));
-      $('in-amount-input').value = val > 0 ? String(val) : '0';
-      scheduleQuote();
+    document.querySelectorAll('.amt-quick-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const pct = Number(btn.dataset.pct);
+        const bal = getWalletBalance(state.inMint);
+        if (bal <= 0) {
+          $('in-amount-input').value = '0';
+          scheduleQuote();
+          return;
+        }
+        const tok = getTokenMeta(state.inMint);
+        const maxDec = Math.min(Number(tok.decimals ?? 6), 6);
+        const rawVal = bal * pct;
+        const formatted = Number(rawVal.toFixed(maxDec));
+        $('in-amount-input').value = formatted > 0 ? String(formatted) : String(rawVal);
+        scheduleQuote();
+      });
     });
 
-    $('execute-swap-btn')?.addEventListener('click', executeSwap);
-    $('refresh-acct-btn')?.addEventListener('click', () => state.tradeMode === 'paper' ? loadPaperAccount() : loadWalletBalances());
-    $('reset-paper-btn')?.addEventListener('click', async () => {
-      if (!confirm('Reset simulated paper portfolio back to $10,000 USDC?')) return;
-      state.paperAccount = await api('/api/trading/paper/reset', { method: 'POST' });
-      renderAccountPanel();
-      updateInputBalanceLabel();
-      drawPositionPriceLines();
-      showSwapFeedback('Paper portfolio reset to $10,000.00 USDC.', 'ok');
+    $('execute-swap-btn')?.addEventListener('click', handlePrimaryCtaClick);
+
+    $('refresh-acct-btn')?.addEventListener('click', () => {
+      const w = getWalletState();
+      if (!w.connected) {
+        window.AtlasWallet?.openModal?.();
+      } else {
+        window.AtlasWallet?.refreshBalances?.();
+        loadTrades();
+      }
     });
 
     $('positions-list')?.addEventListener('click', e => {
@@ -1451,15 +1789,52 @@
       const mint = btn.dataset.closePos;
       const amt = btn.dataset.closeAmt;
       state.side = 'sell';
-      $('side-sell-btn').classList.add('is-active');
-      $('side-buy-btn').classList.remove('is-active');
-      $('in-token-sel').value = mint;
-      $('out-token-sel').value = USDC_MINT;
+      $('side-sell-btn')?.classList.add('is-active');
+      $('side-buy-btn')?.classList.remove('is-active');
+      state.inMint = mint;
+      state.outMint = mint === USDC_MINT ? SOL_MINT : USDC_MINT;
       $('in-amount-input').value = amt;
-      updateInputBalanceLabel();
-      fetchQuote();
+      renderTokenPills();
+      fetchShieldWarnings(state.inMint, state.outMint);
+      fetchQuote(false);
     });
 
+    // Token Selector Modal events
+    $('token-cat-chips')?.addEventListener('click', e => {
+      const chip = e.target.closest('.chip');
+      if (!chip) return;
+      state.tokenModalCat = chip.dataset.tokCat;
+      document.querySelectorAll('#token-cat-chips .chip').forEach(c => c.classList.toggle('is-active', c === chip));
+      renderTokenModal($('token-search-input').value);
+    });
+
+    $('token-search-input')?.addEventListener('input', e => {
+      renderTokenModal(e.target.value);
+      scheduleTokenRemoteSearch(e.target.value);
+    });
+
+    $('token-modal-list')?.addEventListener('click', e => {
+      const row = e.target.closest('[data-pick-mint]');
+      if (!row) return;
+      const mint = row.dataset.pickMint;
+      if (state.tokenModalSide === 'in') {
+        if (mint === state.outMint) {
+          state.outMint = state.inMint;
+        }
+        state.inMint = mint;
+      } else {
+        if (mint === state.inMint) {
+          state.inMint = state.outMint;
+        }
+        state.outMint = mint;
+      }
+      $('token-modal').hidden = true;
+      renderTokenPills();
+      fetchShieldWarnings(state.inMint, state.outMint);
+      fetchQuote(false);
+    });
+
+    // Signals
     $('signals-list')?.addEventListener('click', e => {
       const btn = e.target.closest('[data-trade-signal]');
       if (!btn) return;
@@ -1468,12 +1843,15 @@
       state.side = sig.direction === 'SHORT' ? 'sell' : 'buy';
       $('side-buy-btn').classList.toggle('is-active', state.side === 'buy');
       $('side-sell-btn').classList.toggle('is-active', state.side === 'sell');
-      document.querySelector('.dock-tab[data-dock-tab="jupiter"]')?.click();
+      document.querySelector('.dock-tab[data-dock-tab="swap"]')?.click();
       loadChart(sig.symbol, state.interval).then(() => {
-        $('in-token-sel').value = sig.jupiter_input_mint;
-        $('out-token-sel').value = sig.jupiter_output_mint;
-        updateInputBalanceLabel();
-        fetchQuote();
+        if (sig.jupiter_input_mint && sig.jupiter_output_mint) {
+          state.inMint = sig.jupiter_input_mint;
+          state.outMint = sig.jupiter_output_mint;
+          renderTokenPills();
+          fetchShieldWarnings(state.inMint, state.outMint);
+          fetchQuote(false);
+        }
       });
     });
 
@@ -1502,28 +1880,48 @@
       const pick = e.target.closest('[data-pick-symbol]');
       if (pick) {
         const sym = pick.dataset.pickSymbol;
+        const mintHint = pick.dataset.pickMintHint || null;
         $('symbol-modal').hidden = true;
         if (state.heatmapOpen) {
           state.heatmapOpen = false;
           $('heatmap-overlay').hidden = true;
+          if ($('heatmap-opacity')) $('heatmap-opacity').hidden = true;
           $('heatmap-btn').classList.remove('is-active');
         }
-        loadChart(sym, state.interval);
+        if (state.symbolModalMode === 'compare') {
+          state.symbolModalMode = 'switch';
+          addCompareOverlay(sym);
+          return;
+        }
+        if (mintHint && !state.registry.some(t => t.symbol.toUpperCase() === sym.toUpperCase())) {
+          syncJupiterPairToSymbol(sym, mintHint);
+        } else {
+          loadChart(sym, state.interval);
+        }
+        return;
       }
+
       const closeBtn = e.target.closest('[data-close-modal]');
       if (closeBtn) {
-        $(closeBtn.dataset.closeModal).hidden = true;
+        const modal = $(closeBtn.dataset.closeModal);
+        if (modal) modal.hidden = true;
+        return;
       }
-      if (e.target.classList.contains('modal-backdrop')) {
+
+      if (e.target.classList.contains('atlas-modal-backdrop')) {
         e.target.hidden = true;
       }
     });
 
-    // Quick Alert Modal
+    // Quick Price Alert Modal
     $('alert-modal-btn')?.addEventListener('click', () => {
       const sel = $('trade-alert-sym');
-      sel.innerHTML = state.tradfiUniverse.map(t => `<option value="${esc(t.symbol)}">${esc(t.symbol)} · ${esc(t.name)}</option>`).join('');
-      if (state.tradfiUniverse.some(t => t.symbol === state.symbol)) sel.value = state.symbol;
+      const syms = state.tradfiUniverse.map(t => `<option value="${esc(t.symbol)}">${esc(t.symbol)} · ${esc(t.name)}</option>`);
+      if (!state.tradfiUniverse.some(t => t.symbol === state.symbol)) {
+        syms.unshift(`<option value="${esc(state.symbol)}">${esc(state.symbol)}</option>`);
+      }
+      sel.innerHTML = syms.join('');
+      sel.value = state.symbol;
       if (state.chartData?.stats?.last_price) {
         $('trade-alert-target').value = state.chartData.stats.last_price.toFixed(2);
       }
@@ -1545,59 +1943,72 @@
           }),
         });
         $('trade-alert-msg').textContent = 'Alert saved in shared SQLite database.';
+        window.AtlasShell?.toast?.('Price alert saved', 'pos');
       } catch (err) {
         $('trade-alert-msg').textContent = 'Error: ' + err.message;
-      }
-    });
-
-    // Settings Modal
-    $('settings-modal-btn')?.addEventListener('click', async () => {
-      $('settings-modal').hidden = false;
-      try {
-        const cfg = await api('/api/jupiter/settings');
-        $('cfg-sol-rpc').value = cfg.solana_rpc_url || 'https://api.mainnet-beta.solana.com';
-        $('settings-status').textContent = cfg.has_api_key
-          ? `Configured key: ${cfg.masked_api_key}`
-          : 'Using free keyless Jupiter Ultra v1 tier (~1 RPS).';
-      } catch (_) {}
-    });
-
-    $('settings-form')?.addEventListener('submit', async e => {
-      e.preventDefault();
-      try {
-        const res = await api('/api/jupiter/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jupiter_api_key: $('cfg-jup-key').value,
-            solana_rpc_url: $('cfg-sol-rpc').value,
-          }),
-        });
-        $('settings-status').textContent = res.has_api_key
-          ? `Saved! Active key: ${res.masked_api_key}`
-          : 'Saved! Using free keyless tier.';
-      } catch (err) {
-        $('settings-status').textContent = 'Save error: ' + err.message;
       }
     });
 
     window.addEventListener('keydown', e => {
       const tag = document.activeElement?.tagName;
       if (e.key === 'Escape') {
-        document.querySelectorAll('.modal-backdrop').forEach(m => m.hidden = true);
+        ['symbol-modal', 'token-modal', 'alert-modal'].forEach(id => {
+          const el = $(id);
+          if (el) el.hidden = true;
+        });
       } else if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
         e.preventDefault();
-        $('symbol-btn')?.click();
+        openSymbolModal('switch');
       }
     });
+
+    // Wallet synchronization
+    const syncWallet = () => {
+      renderHoldings();
+      updateBalanceLabels();
+      if (!$('token-modal')?.hidden) {
+        renderTokenModal($('token-search-input')?.value || '');
+      }
+    };
+    window.AtlasWallet?.subscribe?.(syncWallet);
+    window.addEventListener('atlas:wallet-changed', syncWallet);
+    window.addEventListener('atlas:balances-updated', syncWallet);
+  }
+
+  function startQuoteAutoRefresh() {
+    setInterval(() => {
+      if (state.executing) return;
+      const swapPane = $('dock-pane-swap');
+      if (swapPane && swapPane.hidden) return;
+      const amt = Number($('in-amount-input')?.value);
+      if (!state.inMint || !state.outMint || state.inMint === state.outMint || !Number.isFinite(amt) || amt <= 0) {
+        const el = $('quote-countdown');
+        if (el) el.textContent = `${QUOTE_REFRESH_SEC}s`;
+        return;
+      }
+      state.quoteCountdown = Math.max(0, state.quoteCountdown - 1);
+      const el = $('quote-countdown');
+      if (el) el.textContent = `${state.quoteCountdown}s`;
+      if (state.quoteCountdown <= 0) {
+        resetQuoteCountdown();
+        fetchQuote(false);
+      }
+    }, 1000);
   }
 
   async function boot() {
-    updateClock();
-    setInterval(updateClock, 1000);
+    window.AtlasShell?.init?.({
+      activePage: 'trade',
+      onSearchSelect: handleGlobalSearchSelect,
+    });
+
     bindEvents();
+    renderTokenPills();
+    renderHoldings();
+    syncCtaState();
+    startQuoteAutoRefresh();
+
     await loadMarketsData();
-    await loadPaperAccount();
     loadTrades();
     await loadChart(state.symbol, state.interval);
   }

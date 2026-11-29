@@ -15,6 +15,7 @@ from .store import now
 LOG = logging.getLogger('atlas.jupiter')
 
 JUPITER_BASE = 'https://api.jup.ag'
+JUPITER_LITE_BASE = 'https://lite-api.jup.ag'
 DEFAULT_SOLANA_RPC = 'https://api.mainnet-beta.solana.com'
 TOKEN_PROGRAM_LEGACY = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 TOKEN_PROGRAM_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
@@ -428,6 +429,20 @@ class JupiterClient:
         self._price_cache: dict[str, tuple[float, dict]] = {}
         self._search_cache: dict[str, tuple[float, list]] = {}
         self._quote_cache: dict[str, tuple[float, dict]] = {}
+        self._shield_cache: dict[str, tuple[float, list]] = {}
+        self._token_meta_cache: dict[str, dict] = {
+            t['mint']: {
+                'mint': t['mint'],
+                'symbol': t['symbol'],
+                'name': t['name'],
+                'decimals': int(t['decimals']),
+                'icon': t.get('icon'),
+                'token_program': t.get('token_program', TOKEN_PROGRAM_LEGACY),
+                'verified': bool(t.get('verified', True)),
+                'category': t.get('category', 'crypto'),
+            }
+            for t in VERIFIED_TOKENS
+        }
 
     def get_api_key(self, override: str | None = None) -> str:
         if override and override.strip():
@@ -471,6 +486,69 @@ class JupiterClient:
                 time.sleep(min_gap - elapsed)
             self._last_req_ts = time.monotonic()
 
+    def _jup_get(self, path: str, params: dict | None = None, api_key: str = '', timeout: int = 10):
+        """GET Jupiter endpoint on api.jup.ag, falling back to lite-api.jup.ag when keyless."""
+        self._gate(api_key)
+        resp = self.session.get(
+            f'{JUPITER_BASE}{path}',
+            params=params,
+            headers=self._headers(api_key),
+            timeout=timeout,
+        )
+        if not api_key and getattr(resp, 'status_code', None) in (401, 403, 429):
+            self._gate(api_key)
+            resp = self.session.get(
+                f'{JUPITER_LITE_BASE}{path}',
+                params=params,
+                headers=self._headers(api_key),
+                timeout=timeout,
+            )
+        return resp
+
+    def _jup_post(self, path: str, json: dict | None = None, api_key: str = '', timeout: int = 25):
+        """POST Jupiter endpoint on api.jup.ag, falling back to lite-api.jup.ag when keyless."""
+        self._gate(api_key)
+        hdrs = {**self._headers(api_key), 'Content-Type': 'application/json'}
+        resp = self.session.post(
+            f'{JUPITER_BASE}{path}',
+            json=json,
+            headers=hdrs,
+            timeout=timeout,
+        )
+        if not api_key and getattr(resp, 'status_code', None) in (401, 403, 429):
+            self._gate(api_key)
+            resp = self.session.post(
+                f'{JUPITER_LITE_BASE}{path}',
+                json=json,
+                headers=hdrs,
+                timeout=timeout,
+            )
+        return resp
+
+    def _cache_token_meta_locked(self, mint: str, **fields):
+        """Merge non-None token metadata into _token_meta_cache (caller holds _cache_lock)."""
+        if not mint:
+            return
+        entry = dict(self._token_meta_cache.get(mint) or {'mint': mint})
+        for key in ('decimals', 'symbol', 'name', 'icon', 'token_program', 'verified', 'category'):
+            val = fields.get(key)
+            if val is not None:
+                if key == 'decimals':
+                    entry[key] = int(val)
+                elif key == 'verified':
+                    entry[key] = bool(val)
+                else:
+                    entry[key] = val
+        self._token_meta_cache[mint] = entry
+
+    def _get_token_meta(self, mint: str) -> dict:
+        with self._cache_lock:
+            cached = self._token_meta_cache.get(mint)
+            if cached:
+                return dict(cached)
+        tok = TOKENS_BY_MINT.get(mint)
+        return dict(tok) if tok else {}
+
     def get_prices(self, mints: list[str], ttl: float = 15.0) -> dict[str, dict]:
         """Fetch batched USD prices from Jupiter Price v3 with 15s cache and stale fallback."""
         ordered = list(dict.fromkeys(m for m in mints if m))
@@ -502,11 +580,10 @@ class JupiterClient:
         for start in range(0, len(missing), 50):
             chunk = missing[start:start + 50]
             try:
-                self._gate(api_key)
-                resp = self.session.get(
-                    f'{JUPITER_BASE}/price/v3',
+                resp = self._jup_get(
+                    '/price/v3',
                     params={'ids': ','.join(chunk)},
-                    headers=self._headers(api_key),
+                    api_key=api_key,
                     timeout=10,
                 )
                 resp.raise_for_status()
@@ -516,15 +593,25 @@ class JupiterClient:
                     for m in chunk:
                         item = raw.get(m)
                         if isinstance(item, dict) and item.get('usdPrice') is not None:
+                            dec = item.get('decimals')
                             parsed = {
                                 'mint': m,
                                 'usd_price': number(item.get('usdPrice')),
                                 'liquidity': number(item.get('liquidity')),
                                 'change_24h': number(item.get('priceChange24h')),
-                                'decimals': item.get('decimals'),
+                                'decimals': dec,
                                 'block_id': item.get('blockId'),
                             }
                             self._price_cache[m] = (stamp_ts, parsed)
+                            self._cache_token_meta_locked(
+                                m,
+                                decimals=int(dec) if dec is not None else None,
+                                symbol=item.get('symbol'),
+                                name=item.get('name'),
+                                icon=item.get('icon'),
+                                token_program=item.get('tokenProgram'),
+                                verified=item.get('isVerified') if 'isVerified' in item else None,
+                            )
                             result[m] = dict(parsed)
                         elif m in stale:
                             result[m] = {**stale[m], 'stale': True}
@@ -553,13 +640,18 @@ class JupiterClient:
         return out
 
     def get_registry_with_prices(self, db=None, category: str | None = None) -> list[dict]:
-        """Return verified Jupiter tokens enriched with live USD prices and xStock basis."""
+        """Return verified Jupiter tokens enriched with live USD prices, cached icons, and xStock basis."""
         tokens = [
             t for t in VERIFIED_TOKENS
             if category is None or t['category'] == category
         ]
         prices = self.get_prices([t['mint'] for t in tokens])
         underlyings = self._underlying_closes(db)
+        with self._cache_lock:
+            icons = {
+                t['mint']: (self._token_meta_cache.get(t['mint']) or {}).get('icon')
+                for t in tokens
+            }
 
         enriched = []
         for tok in tokens:
@@ -573,6 +665,7 @@ class JupiterClient:
                 basis_pct = ((usd_price - u_price) / u_price) * 100.0
             enriched.append({
                 **tok,
+                'icon': icons.get(tok['mint']) or tok.get('icon'),
                 'usd_price': usd_price,
                 'liquidity': p.get('liquidity'),
                 'change_24h': p.get('change_24h'),
@@ -587,13 +680,23 @@ class JupiterClient:
         """Search verified local tokens first, falling back to Jupiter Ultra search."""
         q = str(query or '').strip()
         if not q:
-            return [dict(t) for t in VERIFIED_TOKENS]
+            with self._cache_lock:
+                return [
+                    {**t, 'icon': (self._token_meta_cache.get(t['mint']) or {}).get('icon') or t.get('icon')}
+                    for t in VERIFIED_TOKENS
+                ]
 
         ql = q.lower()
         local_hits = [
             dict(t) for t in VERIFIED_TOKENS
             if ql in t['symbol'].lower() or ql in t['name'].lower() or q == t['mint']
         ]
+        with self._cache_lock:
+            for t in local_hits:
+                meta = self._token_meta_cache.get(t['mint'])
+                if meta and meta.get('icon') and not t.get('icon'):
+                    t['icon'] = meta['icon']
+
         is_mint_addr = bool(re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}', q))
         if local_hits and not is_mint_addr and len(local_hits) >= 2:
             return local_hits
@@ -610,11 +713,10 @@ class JupiterClient:
             api_key = self.get_api_key()
             remote = []
             try:
-                self._gate(api_key)
-                resp = self.session.get(
-                    f'{JUPITER_BASE}/ultra/v1/search',
+                resp = self._jup_get(
+                    '/ultra/v1/search',
                     params={'query': q},
-                    headers=self._headers(api_key),
+                    api_key=api_key,
                     timeout=10,
                 )
                 resp.raise_for_status()
@@ -623,21 +725,36 @@ class JupiterClient:
                     mint = item.get('id')
                     if not mint:
                         continue
+                    dec = int(item['decimals']) if item.get('decimals') is not None else 6
+                    verified = bool(item.get('isVerified'))
+                    sym = item.get('symbol') or mint[:6]
+                    cat = 'xstock' if str(sym).endswith('x') and verified else 'crypto'
                     remote.append({
-                        'symbol': item.get('symbol') or mint[:6],
-                        'name': item.get('name') or item.get('symbol') or mint[:8],
+                        'symbol': sym,
+                        'name': item.get('name') or sym or mint[:8],
                         'mint': mint,
-                        'decimals': int(item.get('decimals') or 6),
-                        'category': 'xstock' if str(item.get('symbol') or '').endswith('x') and item.get('isVerified') else 'crypto',
+                        'decimals': dec,
+                        'category': cat,
                         'token_program': item.get('tokenProgram') or TOKEN_PROGRAM_LEGACY,
                         'binance_symbol': None,
                         'underlying': None,
-                        'verified': bool(item.get('isVerified')),
+                        'verified': verified,
                         'usd_price': number(item.get('usdPrice')),
                         'liquidity': number(item.get('liquidity')),
                         'icon': item.get('icon'),
                     })
                 with self._cache_lock:
+                    for tok in remote:
+                        self._cache_token_meta_locked(
+                            tok['mint'],
+                            decimals=tok.get('decimals'),
+                            symbol=tok.get('symbol'),
+                            name=tok.get('name'),
+                            icon=tok.get('icon'),
+                            token_program=tok.get('token_program'),
+                            verified=tok.get('verified'),
+                            category=tok.get('category'),
+                        )
                     self._search_cache[ql] = (time.monotonic(), remote)
             except Exception as exc:
                 LOG.warning('Jupiter search fehlgeschlagen: %s', error(exc))
@@ -654,7 +771,79 @@ class JupiterClient:
         tok = TOKENS_BY_MINT.get(mint)
         if tok:
             return int(tok['decimals'])
+        with self._cache_lock:
+            meta = self._token_meta_cache.get(mint)
+            if meta and meta.get('decimals') is not None:
+                return int(meta['decimals'])
         return 6
+
+    def get_shield(self, mints: list[str], ttl: float = 60.0) -> dict:
+        """Fetch token security warnings from Jupiter Ultra /shield with 60s TTL cache."""
+        ordered = list(dict.fromkeys(str(m).strip() for m in (mints or []) if str(m).strip()))
+        if not ordered:
+            return {'warnings': {}, 'updated': now()}
+
+        now_ts = time.monotonic()
+        warnings_map: dict[str, list] = {}
+        missing: list[str] = []
+        stale: dict[str, list] = {}
+
+        with self._cache_lock:
+            for m in ordered:
+                entry = self._shield_cache.get(m)
+                if entry is not None:
+                    ts, payload = entry
+                    if (now_ts - ts) < ttl:
+                        warnings_map[m] = list(payload)
+                    else:
+                        stale[m] = list(payload)
+                        missing.append(m)
+                else:
+                    missing.append(m)
+
+        if missing:
+            api_key = self.get_api_key()
+            try:
+                resp = self._jup_get(
+                    '/ultra/v1/shield',
+                    params={'mints': ','.join(missing)},
+                    api_key=api_key,
+                    timeout=10,
+                )
+                resp.raise_for_status()
+                raw = resp.json()
+                parsed_map: dict[str, list] = {}
+                if isinstance(raw, dict):
+                    src = raw.get('warnings') if isinstance(raw.get('warnings'), dict) else raw
+                    for m in missing:
+                        val = src.get(m)
+                        parsed_map[m] = list(val) if isinstance(val, list) else []
+                elif isinstance(raw, list):
+                    by_addr = {}
+                    for item in raw:
+                        if isinstance(item, dict):
+                            addr = item.get('mint') or item.get('address') or item.get('id')
+                            if addr:
+                                w = item.get('warnings')
+                                by_addr[addr] = list(w) if isinstance(w, list) else []
+                    for m in missing:
+                        parsed_map[m] = by_addr.get(m, [])
+                else:
+                    for m in missing:
+                        parsed_map[m] = []
+
+                stamp_ts = time.monotonic()
+                with self._cache_lock:
+                    for m in missing:
+                        items = parsed_map.get(m, [])
+                        self._shield_cache[m] = (stamp_ts, items)
+                        warnings_map[m] = list(items)
+            except Exception as exc:
+                LOG.warning('Jupiter shield fehlgeschlagen: %s', error(exc))
+                for m in missing:
+                    warnings_map[m] = list(stale.get(m, []))
+
+        return {'warnings': warnings_map, 'updated': now()}
 
     def get_quote(
         self,
@@ -687,11 +876,10 @@ class JupiterClient:
         if taker:
             params['taker'] = taker.strip()
 
-        self._gate(api_key)
-        resp = self.session.get(
-            f'{JUPITER_BASE}/ultra/v1/order',
+        resp = self._jup_get(
+            '/ultra/v1/order',
             params=params,
-            headers=self._headers(api_key),
+            api_key=api_key,
             timeout=12,
         )
         if resp.status_code >= 400:
@@ -709,6 +897,8 @@ class JupiterClient:
 
         in_dec = self.get_decimals(input_mint)
         out_dec = self.get_decimals(output_mint)
+        in_meta = self._get_token_meta(input_mint)
+        out_meta = self._get_token_meta(output_mint)
         in_raw = int(d.get('inAmount') or amount_raw)
         out_raw = int(d.get('outAmount') or 0)
         if out_raw <= 0:
@@ -733,6 +923,10 @@ class JupiterClient:
         normalized = {
             'input_mint': input_mint,
             'output_mint': output_mint,
+            'in_symbol': in_meta.get('symbol') or input_mint[:6],
+            'out_symbol': out_meta.get('symbol') or output_mint[:6],
+            'in_icon': in_meta.get('icon'),
+            'out_icon': out_meta.get('icon'),
             'in_amount_raw': str(in_raw),
             'out_amount_raw': str(out_raw),
             'in_amount_ui': in_ui,
@@ -745,6 +939,9 @@ class JupiterClient:
             'price_impact_pct': impact,
             'slippage_bps': int(d.get('slippageBps') or 0),
             'fee_bps': int(d.get('feeBps') or 0),
+            'prioritization_fee_lamports': int(d.get('prioritizationFeeLamports') or 0),
+            'signature_fee_lamports': int(d.get('signatureFeeLamports') or 0),
+            'rent_fee_lamports': int(d.get('rentFeeLamports') or 0),
             'router': d.get('router') or 'ultra',
             'mode': d.get('mode') or 'ultra',
             'swap_type': d.get('swapType') or 'aggregator',
@@ -770,14 +967,13 @@ class JupiterClient:
         if not signed_transaction or not request_id:
             raise ValueError('signedTransaction und requestId erforderlich')
         api_key = self.get_api_key(api_key_override)
-        self._gate(api_key)
-        resp = self.session.post(
-            f'{JUPITER_BASE}/ultra/v1/execute',
+        resp = self._jup_post(
+            '/ultra/v1/execute',
             json={
                 'signedTransaction': signed_transaction,
                 'requestId': request_id,
             },
-            headers={**self._headers(api_key), 'Content-Type': 'application/json'},
+            api_key=api_key,
             timeout=25,
         )
         data = {}
@@ -789,8 +985,22 @@ class JupiterClient:
             raise ValueError(data.get('error') or data.get('errorMessage') or f'HTTP {resp.status_code}')
         return data
 
+    def _make_balance_entry(self, mint: str, ui_amount: float, program: str, decimals: int | None = None) -> dict:
+        meta = self._get_token_meta(mint)
+        default_dec = 9 if mint == SOL_MINT else (meta.get('decimals') if meta.get('decimals') is not None else 6)
+        return {
+            'mint': mint,
+            'symbol': meta.get('symbol') or ('SOL' if mint == SOL_MINT else mint[:6]),
+            'name': meta.get('name') or ('Solana' if mint == SOL_MINT else 'SPL Token'),
+            'icon': meta.get('icon'),
+            'decimals': int(decimals) if decimals is not None else int(default_dec),
+            'ui_amount': ui_amount,
+            'program': program,
+            'category': meta.get('category') or ('crypto' if mint == SOL_MINT else 'other'),
+        }
+
     def get_wallet_balances(self, wallet_address: str, rpc_url: str | None = None) -> dict:
-        """Query native SOL, legacy SPL tokens, and Token-2022 tokens (xStocks) via Solana JSON-RPC."""
+        """Query native SOL, legacy SPL tokens, and Token-2022 tokens via Solana RPC with Jupiter Ultra holdings fallback."""
         addr = str(wallet_address or '').strip()
         if not re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}', addr):
             raise ValueError('Ungültige Solana-Wallet-Adresse')
@@ -798,6 +1008,7 @@ class JupiterClient:
         endpoint = (rpc_url or '').strip() or self.get_solana_rpc()
         balances: dict[str, dict] = {}
         rpc_errors = []
+        source = 'solana-rpc'
 
         def rpc_call(method, params):
             r = self.session.post(
@@ -815,15 +1026,7 @@ class JupiterClient:
         try:
             sol_res = rpc_call('getBalance', [addr, {'commitment': 'confirmed'}])
             lamports = int((sol_res or {}).get('value') or 0)
-            balances[SOL_MINT] = {
-                'mint': SOL_MINT,
-                'symbol': 'SOL',
-                'name': 'Solana',
-                'decimals': 9,
-                'ui_amount': lamports / 1e9,
-                'program': 'native',
-                'category': 'crypto',
-            }
+            balances[SOL_MINT] = self._make_balance_entry(SOL_MINT, lamports / 1e9, 'native', decimals=9)
         except Exception as exc:
             rpc_errors.append('SOL: ' + error(exc))
 
@@ -840,19 +1043,70 @@ class JupiterClient:
                     ui_amt = number(ta.get('uiAmount'))
                     if not mint or ui_amt is None or ui_amt <= 0:
                         continue
-                    known = TOKENS_BY_MINT.get(mint)
                     prev_amt = balances.get(mint, {}).get('ui_amount', 0.0)
-                    balances[mint] = {
-                        'mint': mint,
-                        'symbol': known['symbol'] if known else mint[:6],
-                        'name': known['name'] if known else 'SPL Token',
-                        'decimals': int(ta.get('decimals') or (known['decimals'] if known else 6)),
-                        'ui_amount': prev_amt + ui_amt,
-                        'program': prog_name,
-                        'category': known['category'] if known else 'other',
-                    }
+                    balances[mint] = self._make_balance_entry(
+                        mint,
+                        prev_amt + ui_amt,
+                        prog_name,
+                        decimals=ta.get('decimals'),
+                    )
             except Exception as exc:
                 rpc_errors.append(f'{prog_name}: ' + error(exc))
+
+        if rpc_errors or not balances:
+            try:
+                api_key = self.get_api_key()
+                resp = self._jup_get(
+                    f'/ultra/v1/holdings/{addr}',
+                    api_key=api_key,
+                    timeout=12,
+                )
+                resp.raise_for_status()
+                payload = resp.json() or {}
+                if payload.get('error'):
+                    raise ValueError(str(payload['error']))
+
+                ultra_balances: dict[str, dict] = {}
+                sol_ui = number(payload.get('uiAmount'))
+                if sol_ui is None and payload.get('amount') is not None:
+                    sol_ui = int(payload['amount']) / 1e9
+                if sol_ui is not None:
+                    ultra_balances[SOL_MINT] = self._make_balance_entry(SOL_MINT, sol_ui, 'native', decimals=9)
+
+                tokens_map = payload.get('tokens') or {}
+                if isinstance(tokens_map, dict):
+                    for mint, accs in tokens_map.items():
+                        acc_list = accs if isinstance(accs, list) else ([accs] if isinstance(accs, dict) else [])
+                        for acc in acc_list:
+                            if not isinstance(acc, dict):
+                                continue
+                            dec = acc.get('decimals')
+                            ui_amt = number(acc.get('uiAmount'))
+                            if ui_amt is None and acc.get('amount') is not None:
+                                d_val = int(dec) if dec is not None else self.get_decimals(mint)
+                                ui_amt = int(acc['amount']) / (10 ** d_val)
+                            if not mint or ui_amt is None or ui_amt <= 0:
+                                continue
+                            prog_id = acc.get('programId') or ''
+                            if prog_id == TOKEN_PROGRAM_2022:
+                                prog_name = 'token2022'
+                            elif prog_id == TOKEN_PROGRAM_LEGACY:
+                                prog_name = 'spl'
+                            else:
+                                meta = self._get_token_meta(mint)
+                                prog_name = 'token2022' if meta.get('token_program') == TOKEN_PROGRAM_2022 else 'spl'
+                            prev_amt = ultra_balances.get(mint, {}).get('ui_amount', 0.0)
+                            ultra_balances[mint] = self._make_balance_entry(
+                                mint,
+                                prev_amt + ui_amt,
+                                prog_name,
+                                decimals=dec,
+                            )
+                balances = ultra_balances
+                source = 'jupiter-ultra'
+                rpc_errors = []
+            except Exception as exc:
+                rpc_errors.append('jupiter-ultra: ' + error(exc))
 
         mints = list(balances.keys())
         prices = self.get_prices(mints) if mints else {}
@@ -875,6 +1129,7 @@ class JupiterClient:
         return {
             'wallet': addr,
             'rpc_url': endpoint,
+            'source': source,
             'balances': rows,
             'total_usd': total_usd,
             'errors': rpc_errors,

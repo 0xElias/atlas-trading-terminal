@@ -1,87 +1,106 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#05060a">
-  <title>ATLAS PULSE — Live Market &amp; Crypto Feed</title>
+  <meta name="theme-color" content="#09090b">
+  <title>Atlas Terminal 3.0 — Market Pulse</title>
+  <link rel="stylesheet" href="/static/atlas-shell.css">
   <link rel="stylesheet" href="/static/pulse.css">
+  <script defer src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
+  <script defer src="/static/atlas-wallet.js"></script>
+  <script defer src="/static/atlas-shell.js"></script>
   <script defer src="/static/pulse_charts.js"></script>
   <script defer src="/static/pulse.js"></script>
 </head>
-<body class="mode-reel">
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="ambient-orb orb-1"></div>
-    <div class="ambient-orb orb-2"></div>
-    <div class="ambient-orb orb-3"></div>
-  </div>
-
+<body class="mode-grid">
   <div class="app-shell">
-    <header class="top-chrome">
+    <div id="atlas-topbar-mount"></div>
+
+    <section class="pulse-chrome" aria-label="Pulse Market Bar">
       <div class="ticker-tape-wrap" aria-label="Live Ticker Tape">
         <div id="ticker-tape" class="ticker-tape">
           <div class="tape-track" id="tape-track">
-            <span class="tape-skeleton">Lade Live-Kurse …</span>
+            <span class="tape-skeleton">Loading live market prices…</span>
           </div>
         </div>
       </div>
 
-      <div class="hud">
-        <div class="hud-left">
-          <a href="/" id="brand-btn" class="brand" title="Atlas Landing">
-            <span class="brand-mark" aria-hidden="true">◉</span>
-            <span class="brand-text">ATLAS <strong>PULSE</strong></span>
-          </a>
-          <div id="live-pill" class="live-pill is-connecting" role="status" aria-live="polite">
-            <span class="live-dot"></span>
-            <span class="live-label">CONNECTING</span>
-          </div>
-          <nav class="suite-pills" aria-label="Workspace Switcher">
-            <a href="/trade" class="suite-pill">Trade ⚡</a>
-            <a href="/terminal" class="suite-pill">Terminal</a>
-            <a href="/pulse" class="suite-pill is-active">Pulse</a>
+      <div class="pulse-subbar">
+        <div class="pulse-subbar-left">
+          <span class="pulse-sub-brand">ATLAS <strong>PULSE</strong></span>
+          <nav id="cat-bar" class="cat-bar" aria-label="Feed Categories">
+            <button type="button" class="cat-pill active" data-cat="for-you">For You</button>
+            <button type="button" class="cat-pill" data-cat="crypto">Crypto</button>
+            <button type="button" class="cat-pill" data-cat="xstocks">xStocks</button>
+            <button type="button" class="cat-pill" data-cat="movers">Movers</button>
+            <button type="button" class="cat-pill" data-cat="news">News</button>
+            <button type="button" class="cat-pill" data-cat="macro">Macro</button>
+            <button type="button" class="cat-pill" data-cat="portfolio">Portfolio</button>
+            <button type="button" class="cat-pill" data-cat="calendar">Calendar</button>
+            <button type="button" class="cat-pill" data-cat="watchlist">Watchlist</button>
           </nav>
         </div>
 
-        <div class="hud-center">
-          <span id="berlin-clock" class="berlin-clock">--:--:--</span>
-          <span id="market-badge" class="market-badge is-closed">CLOSED</span>
-        </div>
+        <div class="pulse-controls">
+          <div id="live-pill" class="live-pill is-connecting" role="status" aria-live="polite" title="SSE Market Stream Status">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span class="live-label">CONNECTING</span>
+          </div>
 
-        <div class="hud-actions">
-          <button type="button" id="search-btn" class="hud-btn" title="Suche &amp; Ticker hinzufügen (/)" aria-label="Suche und Ticker hinzufügen">
-            <span aria-hidden="true">🔍</span>
+          <div class="atlas-seg" role="group" aria-label="Layout Mode">
+            <button type="button" id="mode-grid-btn" class="atlas-seg-btn is-active" data-mode="grid" title="Bento Grid View">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/>
+                <rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>
+              </svg>
+              <span>Grid</span>
+            </button>
+            <button type="button" id="mode-reel-btn" class="atlas-seg-btn" data-mode="reel" title="Focus Stream View">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="2"/><line x1="8" y1="12" x2="16" y2="12"/>
+              </svg>
+              <span>Focus</span>
+            </button>
+          </div>
+
+          <button type="button" id="search-btn" class="atlas-btn atlas-btn-sm" title="Manage Universe &amp; Add Ticker (/)" aria-label="Manage Universe and Add Ticker">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+            <span class="ctrl-label">Universe</span>
           </button>
-          <button type="button" id="mode-btn" class="hud-btn hud-btn-pill" title="Ansicht wechseln: Reel / Grid" aria-label="Ansicht wechseln">
-            <span id="mode-label">REEL</span>
+
+          <button type="button" id="refresh-btn" class="atlas-btn atlas-btn-sm" title="Refresh All Feeds" aria-label="Refresh All Feeds">
+            <svg class="refresh-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+            <span class="ctrl-label">Refresh</span>
           </button>
-          <button type="button" id="refresh-btn" class="hud-btn" title="Alle Daten aktualisieren" aria-label="Aktualisieren">
-            <span class="refresh-icon" aria-hidden="true">↻</span>
-          </button>
-          <button type="button" id="alerts-btn" class="hud-btn hud-btn-alert" title="Kursalarme" aria-label="Kursalarme">
-            <span aria-hidden="true">🔔</span>
+
+          <button type="button" id="alerts-btn" class="atlas-btn atlas-btn-sm pulse-alert-btn" title="Price Alerts" aria-label="Price Alerts">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+            <span class="ctrl-label">Alerts</span>
             <span id="alerts-badge" class="alerts-badge" hidden>0</span>
           </button>
         </div>
       </div>
-
-      <nav id="cat-bar" class="cat-bar" aria-label="Feed-Kategorien">
-        <button type="button" class="cat-pill active" data-cat="for-you">For You ✨</button>
-        <button type="button" class="cat-pill" data-cat="crypto">Crypto ⚡</button>
-        <button type="button" class="cat-pill" data-cat="xstocks">xStocks 🪙</button>
-        <button type="button" class="cat-pill" data-cat="movers">Movers 🔥</button>
-        <button type="button" class="cat-pill" data-cat="news">News 📰</button>
-        <button type="button" class="cat-pill" data-cat="macro">Makro 🌍</button>
-        <button type="button" class="cat-pill" data-cat="portfolio">Depot 💼</button>
-        <button type="button" class="cat-pill" data-cat="calendar">Kalender 📅</button>
-        <button type="button" class="cat-pill" data-cat="watchlist">Watchlist ⭐</button>
-      </nav>
-    </header>
+    </section>
 
     <main id="feed-stage" class="feed-stage">
       <div id="feed" class="feed" tabindex="0" aria-live="polite">
         <div class="boot-skeleton">
-          <div class="skel-card glass-card">
+          <div class="pulse-card skel-card">
+            <div class="skel-line w-40"></div>
+            <div class="skel-line w-70 h-lg"></div>
+            <div class="skel-chart"></div>
+            <div class="skel-line w-90"></div>
+          </div>
+          <div class="pulse-card skel-card">
             <div class="skel-line w-40"></div>
             <div class="skel-line w-70 h-lg"></div>
             <div class="skel-chart"></div>
@@ -90,7 +109,7 @@
         </div>
       </div>
 
-      <aside id="feed-progress" class="feed-progress" aria-label="Feed-Fortschritt">
+      <aside id="feed-progress" class="feed-progress" aria-label="Feed Progress">
         <div class="progress-track">
           <div id="progress-thumb" class="progress-thumb"></div>
         </div>
@@ -110,7 +129,11 @@
             <div id="sheet-kicker" class="sheet-kicker"></div>
             <h2 id="sheet-title" class="sheet-title">Details</h2>
           </div>
-          <button type="button" id="sheet-close" class="sheet-close" aria-label="Schließen (Esc)">✕</button>
+          <button type="button" id="sheet-close" class="sheet-close" aria-label="Close (Esc)">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
         </div>
       </header>
       <div id="sheet-body" class="sheet-body"></div>

@@ -28,21 +28,56 @@ def test_anti_fake():
 
 def test_html_pages_serve_200(app_ctx):
     client, _, _, _ = app_ctx
-    checks = [
-        ('/', 'The leading macro &amp; crypto trading interface'),
+    landing = client.get('/')
+    assert landing.status_code == 200
+    assert 'The leading macro &amp; crypto trading interface' in landing.text
+    assert 'href="/overview"' in landing.text
+
+    shell_pages = [
+        ('/overview', 'Institutional Overview'),
+        ('/app', 'Institutional Overview'),
         ('/trade', 'lightweight-charts'),
         ('/terminal', 'ATLAS <span class="muted">TERMINAL</span>'),
         ('/pulse', 'ATLAS <strong>PULSE</strong>'),
     ]
-    for path, marker in checks:
+    for path, marker in shell_pages:
         resp = client.get(path)
-        assert resp.status_code == 200
-        assert marker in resp.text
+        assert resp.status_code == 200, path
+        assert marker in resp.text, path
+        for shell_asset in ('atlas-shell.css', 'atlas-shell.js', 'atlas-wallet.js'):
+            assert shell_asset in resp.text, f'{path} missing {shell_asset}'
 
-    for asset in ('/static/landing.js', '/static/trade.js', '/static/terminal.js', '/static/pulse.js'):
+    fav = client.get('/favicon.ico')
+    assert fav.status_code == 200
+    assert 'image/svg+xml' in fav.headers.get('content-type', '')
+
+    static_assets = (
+        '/static/atlas-shell.css',
+        '/static/atlas-shell.js',
+        '/static/atlas-wallet.js',
+        '/static/landing.js',
+        '/static/overview.js',
+        '/static/trade.js',
+        '/static/terminal.js',
+        '/static/pulse.js',
+    )
+    for asset in static_assets:
         r = client.get(asset)
-        assert r.status_code == 200
-        assert r.headers.get('cache-control') == 'no-cache'
+        assert r.status_code == 200, asset
+        assert r.headers.get('cache-control') == 'no-cache', asset
+
+
+def test_no_paper_trading_ui_remnants():
+    paths = [
+        *ROOT.joinpath('static').rglob('*.html'),
+        *ROOT.joinpath('static').rglob('*.js'),
+    ]
+    assert paths
+    forbidden = ('PAPER $10K', 'Execute Paper Swap', 'JUPITER PAPER-KONTO')
+    for p in paths:
+        content = p.read_text(encoding='utf-8')
+        for marker in forbidden:
+            assert marker not in content, f'{p} contains {marker}'
 
 
 def test_terminal_and_pulse_endpoints(app_ctx):
@@ -92,3 +127,31 @@ def test_landing_and_settings_endpoints(app_ctx, monkeypatch):
 
     assert market_open() in (True, False)
     assert yoy([{'date': '2024-01-01', 'value': 100}, {'date': '2025-01-01', 'value': 105}])[0]['value'] == pytest.approx(5.0)
+
+
+def test_jupiter_shield_endpoint(app_ctx, monkeypatch):
+    client, app, _, _ = app_ctx
+    sol_mint = 'So11111111111111111111111111111111111111112'
+    risk_mint = 'RiskMint11111111111111111111111111111111111'
+
+    class _Resp:
+        status_code = 200
+        text = '{}'
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                'warnings': {
+                    sol_mint: [],
+                    risk_mint: [{'type': 'HAS_FREEZE_AUTHORITY', 'message': 'Freeze authority enabled'}],
+                }
+            }
+
+    monkeypatch.setattr(app.state.jupiter.session, 'get', lambda *a, **kw: _Resp())
+    r = client.get(f'/api/jupiter/shield?mints={sol_mint},{risk_mint}')
+    assert r.status_code == 200
+    body = r.json()
+    assert body['warnings'][sol_mint] == []
+    assert body['warnings'][risk_mint][0]['type'] == 'HAS_FREEZE_AUTHORITY'

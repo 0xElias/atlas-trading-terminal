@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 import pandas as pd
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -357,6 +357,11 @@ def create_app(
     def landing_page():
         return FileResponse(ROOT / 'static' / 'landing.html')
 
+    @app.get('/overview')
+    @app.get('/app')
+    def overview_page():
+        return FileResponse(ROOT / 'static' / 'overview.html')
+
     @app.get('/trade')
     def trade_page():
         return FileResponse(ROOT / 'static' / 'trade.html')
@@ -368,6 +373,18 @@ def create_app(
     @app.get('/pulse')
     def pulse_page():
         return FileResponse(ROOT / 'static' / 'pulse.html')
+
+    @app.get('/favicon.ico', include_in_schema=False)
+    def favicon():
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+            '<rect width="32" height="32" rx="7" fill="#09090b"/>'
+            '<rect x="0.75" y="0.75" width="30.5" height="30.5" rx="6.25" fill="none" stroke="#27272a" stroke-width="1.5"/>'
+            '<text x="16" y="21" text-anchor="middle" font-family="Inter,system-ui,sans-serif" '
+            'font-size="14" font-weight="700" fill="#f4f4f5">A</text>'
+            '</svg>'
+        )
+        return Response(content=svg, media_type='image/svg+xml', headers={'Cache-Control': 'public, max-age=86400'})
 
     # --- Landing Telemetry ---
 
@@ -459,6 +476,11 @@ def create_app(
     @app.get('/api/jupiter/search')
     def jupiter_search(query: str = ''):
         return {'tokens': jupiter.search_tokens(query)}
+
+    @app.get('/api/jupiter/shield')
+    def jupiter_shield(mints: str = ''):
+        mint_list = [m.strip() for m in mints.split(',') if m.strip()]
+        return jupiter.get_shield(mint_list)
 
     @app.get('/api/jupiter/quote')
     def jupiter_quote(

@@ -1,71 +1,80 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Atlas Terminal 3.0 — Macro &amp; Fundamental Desk</title>
+  <meta name="theme-color" content="#09090b">
+  <title>Atlas Terminal — Macro &amp; Fundamental Desk</title>
+  <link rel="stylesheet" href="/static/atlas-shell.css">
   <link rel="stylesheet" href="/static/terminal.css">
+  <script defer src="https://unpkg.com/@solana/web3.js@1.95.8/lib/index.iife.min.js"></script>
+  <script defer src="/static/atlas-wallet.js"></script>
+  <script defer src="/static/atlas-shell.js"></script>
   <script defer src="/static/extensions.js"></script>
   <script defer src="/static/terminal.js"></script>
   <script async id="chartjs-script" src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <a href="/" class="brand-home" title="Atlas Landing">
-        <span class="logo">◉</span>
-        <span class="brand-name">ATLAS <span class="muted">TERMINAL</span></span>
-        <span class="brand-badge">3.0</span>
-      </a>
-      <nav class="suite-nav" aria-label="Atlas Suite">
-        <a href="/trade" class="suite-link">Trade (Jupiter)</a>
-        <a href="/terminal" class="suite-link is-active">Terminal</a>
-        <a href="/pulse" class="suite-link">Pulse</a>
-      </nav>
-    </div>
-    <div class="header-meta">
-      <div id="marketstate" class="tag status-pill closed">Status wird geladen</div>
-      <div id="clock" class="muted">Europe/Berlin</div>
-      <div class="header-actions">
-        <button id="refresh-btn" type="button" title="Alle Daten neu abrufen">AKTUALISIEREN</button>
-        <button id="help-btn" type="button" title="Befehlsreferenz &amp; Tastenkürzel">HILFE</button>
+  <div id="atlas-topbar-mount"></div>
+
+  <div class="term-shell">
+    <section class="term-workspace-bar" aria-label="Terminal Workspace Controls">
+      <div class="term-workspace-title-group">
+        <span class="term-brand-title">ATLAS <span class="muted">TERMINAL</span></span>
+        <span class="atlas-badge">Macro &amp; Fundamental Desk</span>
       </div>
-    </div>
-  </header>
+      <div class="term-workspace-actions">
+        <button id="refresh-btn" type="button" class="atlas-btn atlas-btn-sm" title="Refresh all data feeds">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span>Refresh Data</span>
+        </button>
+        <button id="help-btn" type="button" class="atlas-btn atlas-btn-sm" title="Command reference &amp; keyboard shortcuts">
+          <span>Commands &amp; Help</span>
+        </button>
+      </div>
+    </section>
 
-  <form id="commandform">
-    <label for="command">BEFEHL &gt;</label>
-    <input id="command" list="command-list" autocomplete="off" spellcheck="false" placeholder="AAPL / BTC-USD / GC=F / SAP.DE FA / ECO / ADD NFLX / REFRESH / HELP">
-    <datalist id="command-list"></datalist>
-    <button type="submit">AUSFÜHREN ↵</button>
-  </form>
+    <form id="commandform" class="term-cmdbar">
+      <label for="command">CMD &gt;</label>
+      <input id="command" list="command-list" autocomplete="off" spellcheck="false" placeholder="AAPL / BTC-USD / GC=F / SAP.DE FA / ECO / ADD NFLX / REFRESH / HELP">
+      <datalist id="command-list"></datalist>
+      <button type="submit" class="atlas-btn atlas-btn-primary atlas-btn-sm">Execute ↵</button>
+    </form>
 
-  <div id="message" role="status"></div>
-  <nav id="tabs" aria-label="Funktionstasten"></nav>
-  <button id="alert-banner" hidden></button>
-  <div id="progress" role="status" aria-live="polite"></div>
+    <div id="message" role="status"></div>
+    <nav id="tabs" aria-label="Function Keys"></nav>
+    <button id="alert-banner" type="button" hidden></button>
+    <div id="progress" role="status" aria-live="polite"></div>
 
-  <main id="main">
-    <section class="panel">Lade Atlas Terminal …</section>
-  </main>
+    <main id="main">
+      <section class="panel">Loading Atlas Terminal…</section>
+    </main>
 
-  <footer>Keine Anlageberatung. Daten verzögert und ohne Gewähr. Nur für den privaten Gebrauch.</footer>
+    <footer>Not investment advice. Market data is delayed and provided without warranty. Personal research use only.</footer>
+  </div>
 
   <dialog id="help">
-    <h2>BEFEHLSREFERENZ &amp; KÜRZEL</h2>
-    <div class="help-grid">
-      <p><code>AAPL</code> — QUOTE für Apple öffnen</p>
-      <p><code>SAP.DE FA</code> — Fundamentaldaten öffnen (<code>FA</code> / <code>NEWS</code> / <code>QUOTE</code>)</p>
-      <p><code>MKTS / QUOTE / FA / RISK / NEWS / ECO</code> — Kernansichten wechseln</p>
-      <p><code>PORT / SCAN / ALERT / CAL</code> — Depot, Screener, Kursalarme, Kalender</p>
-      <p><code>ADD NFLX</code> — Ticker prüfen, hinzufügen und abrufen</p>
-      <p><code>REMOVE &lt;TICKER&gt;</code> — Ticker aus dem Universum entfernen (mit Bestätigung)</p>
-      <p><code>REFRESH</code> — Alle Datenquellen manuell neu abrufen</p>
-      <p><code>HELP</code> — diese Befehlsübersicht öffnen</p>
-      <p><code>/</code> — Eingabezeile fokussieren · <code>↑</code> / <code>↓</code> — Befehlsverlauf</p>
-      <p><code>F1–F10</code> — Ansichten wechseln · <code>Escape</code> — Hilfe schließen</p>
+    <div class="term-dialog-head">
+      <h2>Command Reference &amp; Shortcuts</h2>
     </div>
-    <button id="closehelp" type="button">SCHLIESSEN</button>
+    <div class="help-grid">
+      <p><code>AAPL</code> — Open Quote view for Apple</p>
+      <p><code>SAP.DE FA</code> — Open Fundamentals (<code>FA</code> / <code>NEWS</code> / <code>QUOTE</code>)</p>
+      <p><code>MKTS / QUOTE / FA / RISK / NEWS / ECO</code> — Switch core views</p>
+      <p><code>PORT / SCAN / ALERT / CAL</code> — Portfolio, Screener, Alerts, Calendar</p>
+      <p><code>ADD NFLX</code> — Validate, add, and fetch ticker</p>
+      <p><code>REMOVE &lt;TICKER&gt;</code> — Remove ticker from universe (with confirmation)</p>
+      <p><code>REFRESH</code> — Manually refresh all data sources</p>
+      <p><code>HELP</code> — Open this command reference</p>
+      <p><code>/</code> — Focus command bar · <code>↑</code> / <code>↓</code> — Command history</p>
+      <p><code>F1–F10</code> — Switch views · <code>Escape</code> — Close dialog</p>
+    </div>
+    <div class="term-dialog-foot">
+      <button id="closehelp" type="button" class="atlas-btn atlas-btn-primary atlas-btn-sm">Close</button>
+    </div>
   </dialog>
 </body>
 </html>
